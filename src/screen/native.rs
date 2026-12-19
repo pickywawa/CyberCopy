@@ -107,9 +107,9 @@ pub fn reset(window: &Window) {
     window.set_cursor(winit::window::CursorIcon::Default);
 }
 
+/// Checks the permission without showing any system prompt.
 pub fn permission() -> bool {
-    use objc2_core_graphics::*;
-    CGPreflightScreenCaptureAccess() || CGRequestScreenCaptureAccess()
+    objc2_core_graphics::CGPreflightScreenCaptureAccess()
 }
 
 // The completion hands off a retained immutable snapshot to one worker.

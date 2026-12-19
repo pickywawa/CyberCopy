@@ -31,6 +31,7 @@ impl Renderer {
             .with_active(false)
             .with_resizable(false)
             .with_decorations(false)
+            .with_transparent(true)
             .with_window_level(WindowLevel::AlwaysOnTop);
         #[cfg(target_os = "windows")]
         let attrs = {
@@ -42,9 +43,24 @@ impl Renderer {
             .build(
                 el,
                 ConfigTemplateBuilder::new()
+                    .with_alpha_size(8)
+                    .with_transparency(true)
                     .with_depth_size(0)
                     .with_stencil_size(0),
-                |mut configs| configs.next().expect("OpenGL requis"),
+                // Prefer a surface with alpha so the window corners stay round.
+                |configs| {
+                    configs
+                        .reduce(|best, next| {
+                            if next.supports_transparency().unwrap_or(false)
+                                && !best.supports_transparency().unwrap_or(false)
+                            {
+                                next
+                            } else {
+                                best
+                            }
+                        })
+                        .expect("OpenGL requis")
+                },
             )
             .map_err(|e| anyhow!("{e}"))?;
         let window = match window {
@@ -81,9 +97,7 @@ impl Renderer {
             Some(window.scale_factor() as f32),
             true,
         );
-        let mut fonts = egui::FontDefinitions::default();
-        egui_phosphor::add_to_fonts(&mut fonts, egui_phosphor::Variant::Regular);
-        gui.egui_ctx.set_fonts(fonts);
+        gui.egui_ctx.set_fonts(crate::theme::fonts());
         gui.egui_ctx
             .options_mut(|opt| opt.zoom_with_keyboard = false);
         Ok(Self {
@@ -102,15 +116,44 @@ impl Renderer {
         assert!(popup.demo);
         std::fs::create_dir_all("target/previews")?;
         popup.login = Some(true);
-        for (page, enabled, prefs, dark) in [
-            ("history", true, false, false),
-            ("settings", true, true, false),
-            ("welcome", false, false, false),
-            ("dark", true, false, true),
-            ("image", true, false, false),
+        for (page, enabled, prefs, pane, theme) in [
+            ("history", true, false, 0, "Nuit"),
+            ("history-clair", true, false, 0, "Clair"),
+            ("history-ocean", true, false, 0, "Océan"),
+            ("history-papier", true, false, 0, "Papier"),
+            ("permission", true, false, 0, "Nuit"),
+            ("permission-clair", true, false, 0, "Clair"),
+            ("settings", true, true, 0, "Nuit"),
+            ("settings-clair", true, true, 0, "Clair"),
+            ("settings-themes", true, true, 0, "Nuit"),
+            ("settings-new-theme", true, true, 0, "Forêt"),
+            ("settings-capture", true, true, 1, "Nuit"),
+            ("settings-privacy", true, true, 2, "Nuit"),
+            ("settings-storage", true, true, 3, "Nuit"),
+            ("welcome", false, false, 0, "Nuit"),
+            ("image", true, false, 0, "Nuit"),
+            ("image-clair", true, false, 0, "Clair"),
         ] {
+            popup.reset();
+            egui::Popup::close_all(&self.gui.egui_ctx);
             popup.prefs = prefs;
-            if page == "image" {
+            popup.pane = pane;
+            popup.open_theme_menu = page == "settings-themes";
+            popup.screen_permission = if page.starts_with("permission") {
+                crate::ui::ScreenAccess::Missing
+            } else {
+                crate::ui::ScreenAccess::Granted
+            };
+            popup.warning = page.starts_with("permission").then(|| {
+                "Impossible d’enregistrer les réglages. Vérifie l’espace disque puis réessaie."
+                    .into()
+            });
+            if page == "settings-new-theme" {
+                let mut draft = crate::theme::builtins()[3].clone();
+                draft.name = "Mon thème".into();
+                popup.start_draft(draft);
+            }
+            if page.starts_with("image") {
                 let item = popup
                     .entries
                     .iter()
@@ -123,13 +166,16 @@ impl Renderer {
             }
             let mut s = crate::history::Settings {
                 enabled,
-                dark: Some(dark),
+                theme: Some(theme.into()),
                 ..Default::default()
             };
-            for _ in 0..3 {
+            for _ in 0..6 {
+                // Let popups finish fading in.
+                std::thread::sleep(std::time::Duration::from_millis(40));
                 self.gui.run(&self.window, |ctx| {
                     popup.draw(ctx, &mut s);
                 });
+                self.clear();
                 self.gui.paint(&self.window);
             }
             let size = self.window.inner_size();
@@ -145,8 +191,13 @@ impl Renderer {
         }
         Ok(())
     }
+    fn clear(&self) {
+        let size: [u32; 2] = self.window.inner_size().into();
+        self.gui.painter.clear(size, [0., 0., 0., 0.]);
+    }
     pub fn draw(&mut self, render: impl FnMut(&egui::Context)) {
         self.gui.run(&self.window, render);
+        self.clear();
         self.gui.paint(&self.window);
         let _ = self.surface.swap_buffers(&self.context);
     }

@@ -8,6 +8,7 @@ mod privacy;
 mod render;
 #[cfg(target_os = "macos")]
 mod screen;
+mod theme;
 mod ui;
 mod worker;
 
@@ -121,6 +122,11 @@ struct CyberCopy {
     paste: platform::paste::Paste,
     next_frame: Option<Instant>,
     failed: Option<anyhow::Error>,
+    /// A file dialog is open: losing focus must not hide the popup.
+    dialog: bool,
+    /// Where the popup was before a screen capture, to reopen it there.
+    #[cfg(target_os = "macos")]
+    screen_origin: Option<(f64, f64)>,
 }
 impl CyberCopy {
     fn start(&mut self, el: &ActiveEventLoop) -> Result<()> {
@@ -214,6 +220,9 @@ impl CyberCopy {
                 self.paste.remember(self.popup.demo);
                 self.popup.needs_permission = self.paste.needs_permission();
             }
+            #[cfg(target_os = "macos")]
+            platform::show_at(&r.window, from_tray, self.screen_origin.take());
+            #[cfg(not(target_os = "macos"))]
             platform::show(&r.window, from_tray);
             r.window.request_redraw();
         }
@@ -299,6 +308,64 @@ impl CyberCopy {
         }
     }
 
+    /// Runs a file dialog without the popup hiding itself or covering it.
+    fn dialog<T>(&mut self, run: impl FnOnce() -> T) -> T {
+        let window = &self.renderer.as_ref().unwrap().window;
+        window.set_window_level(winit::window::WindowLevel::Normal);
+        self.dialog = true;
+        let result = run();
+        self.dialog = false;
+        let window = &self.renderer.as_ref().unwrap().window;
+        window.set_window_level(winit::window::WindowLevel::AlwaysOnTop);
+        self.focused = false;
+        window.focus_window();
+        window.request_redraw();
+        result
+    }
+
+    fn import_theme(&mut self) {
+        let Some(path) = self.dialog(|| {
+            rfd::FileDialog::new()
+                .set_title("Importer un thème")
+                .add_filter("Thème CyberCopy", &["json"])
+                .pick_file()
+        }) else {
+            return;
+        };
+        match fs::read(&path)
+            .map_err(anyhow::Error::from)
+            .and_then(|bytes| theme::Theme::import(&bytes))
+        {
+            Ok(mut imported) => {
+                if theme::is_builtin(&imported.name) {
+                    imported.name.push_str(" (importé)");
+                }
+                self.settings.themes.retain(|t| t.name != imported.name);
+                self.settings.theme = Some(imported.name.clone());
+                self.settings.dark = None;
+                self.settings.themes.push(imported);
+                self.save_settings();
+            }
+            Err(e) => self.popup.warning = Some(format!("Thème illisible : {e}")),
+        }
+    }
+
+    fn export_theme(&mut self, theme: theme::Theme) {
+        let name = format!("{}.json", theme.name);
+        let Some(path) = self.dialog(|| {
+            rfd::FileDialog::new()
+                .set_title("Exporter le thème")
+                .set_file_name(&name)
+                .add_filter("Thème CyberCopy", &["json"])
+                .save_file()
+        }) else {
+            return;
+        };
+        if fs::write(path, theme.export()).is_err() {
+            self.popup.warning = Some("Impossible d’enregistrer le thème.".into());
+        }
+    }
+
     fn save_settings(&mut self) {
         if let Some(dir) = &self.dir {
             let tmp = dir.join("settings.tmp");
@@ -374,6 +441,20 @@ impl CyberCopy {
             }
             Some(Action::Send(cmd)) => self.send(cmd),
             Some(Action::Login(on)) => self.login(on),
+            Some(Action::Permission(kind)) => {
+                // Hide first: the system prompt must not open behind the popup.
+                self.hide();
+                platform::open_privacy(kind);
+            }
+            Some(Action::Relaunch) => {
+                if platform::relaunch() {
+                    el.exit();
+                } else {
+                    self.popup.warning = Some("Relance CyberCopy manuellement.".into());
+                }
+            }
+            Some(Action::ImportTheme) => self.import_theme(),
+            Some(Action::ExportTheme(theme)) => self.export_theme(theme),
             Some(Action::Start) => {
                 self.start_worker();
                 if self.popup.login == Some(true) && platform::login() != Some(true) {
@@ -420,7 +501,11 @@ impl ApplicationHandler<Event> for CyberCopy {
                 // winit may report an initial loss of focus before the window becomes key.
                 if focus {
                     self.focused = true;
-                } else if self.focused && self.prompt.is_none() && !r.window.has_focus() {
+                } else if self.focused
+                    && self.prompt.is_none()
+                    && !self.dialog
+                    && !r.window.has_focus()
+                {
                     self.hide();
                 }
             }
@@ -640,6 +725,9 @@ fn main() -> Result<()> {
         paste: Default::default(),
         next_frame: None,
         failed: None,
+        dialog: false,
+        #[cfg(target_os = "macos")]
+        screen_origin: None,
     };
     event_loop.run_app(&mut app)?;
     if let Some(e) = app.failed {

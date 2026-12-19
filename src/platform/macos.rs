@@ -340,7 +340,58 @@ pub fn set_login(on: bool) -> Result<()> {
     Ok(())
 }
 
-pub fn show(window: &Window, from_tray: bool) {
+/// Top-left corner of the popup on screen, to put it back in the same place.
+pub fn top_left(window: &Window) -> (f64, f64) {
+    let RawWindowHandle::AppKit(raw) = window.window_handle().unwrap().as_raw() else {
+        unreachable!()
+    };
+    // Called on the main thread while winit owns the view.
+    let view = unsafe { raw.ns_view.cast::<NSView>().as_ref() };
+    let f = view.window().unwrap().frame();
+    (f.origin.x, f.origin.y + f.size.height)
+}
+
+/// Opens the privacy pane for `kind` after registering CyberCopy in its list.
+pub fn open_privacy(kind: crate::ui::Permission) {
+    use objc2_core_graphics::{CGRequestPostEventAccess, CGRequestScreenCaptureAccess};
+    let pane = match kind {
+        crate::ui::Permission::Accessibility => {
+            CGRequestPostEventAccess();
+            "Privacy_Accessibility"
+        }
+        crate::ui::Permission::ScreenRecording => {
+            CGRequestScreenCaptureAccess();
+            "Privacy_ScreenCapture"
+        }
+    };
+    let _ = std::process::Command::new("/usr/bin/open")
+        .arg(format!(
+            "x-apple.systempreferences:com.apple.preference.security?{pane}"
+        ))
+        .status();
+}
+
+/// Starts the app bundle again once this process has exited. Returns false
+/// outside a bundle (development binary).
+pub fn relaunch() -> bool {
+    let Some(bundle) = std::env::current_exe()
+        .ok()
+        .and_then(|exe| exe.ancestors().nth(3).map(Path::to_path_buf))
+        .filter(|p| p.extension().is_some_and(|e| e == "app"))
+    else {
+        return false;
+    };
+    std::process::Command::new("/bin/sh")
+        .arg("-c")
+        .arg(r#"while kill -0 "$1" 2>/dev/null; do sleep 0.1; done; exec /usr/bin/open "$0""#)
+        .arg(bundle)
+        .arg(std::process::id().to_string())
+        .spawn()
+        .is_ok()
+}
+
+/// Shows the popup, at `at` (top-left corner) when given.
+pub fn show_at(window: &Window, from_tray: bool, at: Option<(f64, f64)>) {
     let mtm = MainThreadMarker::new().unwrap();
     let app = NSApplication::sharedApplication(mtm);
     let RawWindowHandle::AppKit(raw) = window.window_handle().unwrap().as_raw() else {
@@ -354,7 +405,9 @@ pub fn show(window: &Window, from_tray: bool) {
         Behavior::MoveToActiveSpace | Behavior::FullScreenAuxiliary | Behavior::Transient,
     );
     let mouse = NSEvent::mouseLocation();
-    if let Some(screen) = NSScreen::screens(mtm)
+    if let Some((x, y)) = at {
+        panel.setFrameTopLeftPoint(NSPoint::new(x, y));
+    } else if let Some(screen) = NSScreen::screens(mtm)
         .iter()
         .find(|s| {
             let f = s.frame();

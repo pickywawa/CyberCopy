@@ -20,7 +20,7 @@ Décompresser l’archive, déplacer CyberCopy dans Applications puis lancer l�
 <p align="center">
   <img src="docs/historique.png" alt="Historique en mode nuit avec des données de démonstration" width="31%">
   <img src="docs/apercu.png" alt="Aperçu d’une image" width="31%">
-  <img src="docs/reglages.png" alt="Réglages généraux en mode clair" width="31%">
+  <img src="docs/reglages.png" alt="Réglages généraux avec le thème Clair" width="31%">
 </p>
 
 ## Essayer sur Mac
@@ -34,7 +34,7 @@ En développement, ouvrir `dist/CyberCopy.app`. Les compilations locales et les 
 5. Pour regarder une image sans la coller, cliquer sur l’**œil** à droite de la ligne. Utiliser les loupes, la molette ou un double-clic pour zoomer, puis faire glisser l’image pour l’explorer. **Échap** ou la flèche de retour ramène aux résultats de recherche. Dans l’aperçu, **Entrée** ou **Copier** place le PNG original dans le presse-papiers sans le coller. Le bouton de téléchargement enregistre une copie non chiffrée dans **Téléchargements**. macOS peut demander l’accès à ce dossier.
 6. Survoler une entrée pour l’épingler ou la supprimer. La pause suspend la surveillance. La roue dentée donne accès aux réglages et à **Quitter CyberCopy**.
 
-Le collage direct est activé par défaut sur Mac. Lors du premier essai, macOS peut demander d’autoriser CyberCopy dans **Réglages Système → Confidentialité et sécurité → Accessibilité**. Une fois [l’autorisation accordée](https://support.apple.com/fr-fr/guide/mac-help/mh43185/mac), sélectionner de nouveau la copie. Si nécessaire, relancer CyberCopy.
+Le collage direct est activé par défaut sur Mac. Tant que l’autorisation manque, un bandeau propose **Autoriser** : CyberCopy se masque et ouvre **Réglages Système → Confidentialité et sécurité → Accessibilité**. Une fois [l’autorisation accordée](https://support.apple.com/fr-fr/guide/mac-help/mh43185/mac), sélectionner de nouveau la copie. Si nécessaire, relancer CyberCopy.
 
 CyberCopy ne transmet la commande **Cmd + V** qu’à l’application qui était active avant l’ouverture de la popup, une fois que celle-ci a repris le focus. Si l’autorisation manque, si la cible change ou si la destination ne prend pas en charge le contenu, le collage peut être effectué manuellement avec **Cmd + V** tant que la copie est toujours disponible. Pour conserver le fonctionnement manuel, décocher **Coller au clic ou avec Entrée** dans les réglages.
 
@@ -42,7 +42,7 @@ La fermeture de la popup laisse l’application active en arrière-plan. Si l’
 
 ## Capture d’écran sur Mac
 
-**Ctrl + Maj + Cmd + S** ou l’icône appareil photo de l’historique lance la sélection. CyberCopy fige l’écran du pointeur et assombrit les zones extérieures. La première utilisation peut déclencher une demande d’accès de macOS.
+**Ctrl + Maj + Cmd + S** ou l’icône appareil photo de l’historique lance la sélection. CyberCopy fige l’écran du pointeur et assombrit les zones extérieures. Sans l’autorisation **Enregistrement de l’écran**, un bandeau s’affiche dans l’historique : **Autoriser** ouvre le bon panneau des Réglages Système, puis **Relancer** redémarre CyberCopy pour que macOS applique le changement. Après une capture, l’historique se rouvre à sa place précédente.
 
 1. Glisser pour cadrer ou cliquer sur une fenêtre détectée. La loupe agrandit chaque pixel dix fois et indique sa couleur. Les bords des fenêtres attirent la sélection à six points de distance. Maintenir **Option** pour ignorer cette aide. Utiliser la flèche de sélection pour déplacer le cadre ou tirer un coin pour le redimensionner. Le bouton de recadrage recommence la sélection et efface les annotations.
 2. Choisir **Image**, **GIF**, **Vidéo** ou **Texte**. CyberCopy mémorise le dernier mode. Le stylo, les flèches, les traits, les ellipses, les rectangles, le flou et le texte proposent leurs réglages sous la barre. Maintenir **Maj** pour tracer un cercle ou un carré. Avec l’outil texte, cliquer à l’emplacement voulu puis écrire. Cliquer ailleurs pour ajouter un autre texte. **Cmd + Z** ou la flèche de retour annule le dernier tracé.
@@ -98,6 +98,22 @@ CyberCopy utilise l’application déclarée dans [les métadonnées du presse-p
 Pour un site web, CyberCopy extrait uniquement le nom d’hôte HTTP ou HTTPS fourni par [Chromium](https://chromium.googlesource.com/chromium/src/%2B/refs/heads/main/ui/base/clipboard/clipboard_constants_mac.mm) ou un en-tête HTML `SourceURL`. Il ne consulte pas l’historique de navigation. Un lien copié reste du texte et ne sert pas à déterminer sa propre provenance.
 
 Dans **Réglages → Confidentialité → Applications exclues**, choisir **Ouvertes** ou ajouter le nom exact de l’application ou son identifiant, par exemple `com.apple.Safari`. La comparaison ignore la casse et les accents. Une correspondance sur la source déclarée ou sur l’application active exclut les prochaines copies, textes et images. Les anciennes restent dans la liste. L’exclusion dépend des informations disponibles et peut échouer si la source manque ou est erronée.
+
+## Thèmes
+
+Réglages › Général › Apparence propose « Système » (Nuit ou Clair selon macOS) et huit thèmes : Nuit, Graphite, Océan, Forêt, Braise, Clair, Papier et Contraste. « Nouveau thème… » ouvre un éditeur avec aperçu en direct. Un thème s’exporte et s’importe en `.json` :
+
+```json
+{
+  "name": "Forêt",
+  "dark": true,
+  "background": "#121a16",
+  "surface": "#22342a",
+  "accent": "#15803d"
+}
+```
+
+Les autres couleurs de l’interface sont dérivées de ces trois valeurs. Les thèmes personnels sont enregistrés dans `settings.json`.
 
 ## Données et limites
 

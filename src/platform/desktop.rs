@@ -19,6 +19,10 @@ pub fn login() -> Option<bool> {
 pub fn set_login(_: bool) -> Result<()> {
     bail!("Démarrage à la connexion disponible sur Mac uniquement")
 }
+pub fn open_privacy(_: crate::ui::Permission) {}
+pub fn relaunch() -> bool {
+    false
+}
 pub fn show(window: &Window, _: bool) {
     if let Some(m) = window
         .current_monitor()

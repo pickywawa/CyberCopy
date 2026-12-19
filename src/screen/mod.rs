@@ -187,13 +187,22 @@ impl CyberCopy {
             }
             return Ok(());
         }
-        let display = Display::current(&self.renderer.as_ref().unwrap().window)?;
-        self.hide();
         let demo = self.popup.demo;
-        ensure!(
-            demo || native::permission(),
-            "Autorise CyberCopy dans Réglages Système → Confidentialité et sécurité → Enregistrement de l’écran, puis relance l’application."
-        );
+        if !demo && !native::permission() {
+            // Ask from the popup itself: no move, and no system prompt hidden
+            // behind a window that stays on top.
+            if self.popup.screen_permission == crate::ui::ScreenAccess::Granted {
+                self.popup.screen_permission = crate::ui::ScreenAccess::Missing;
+            }
+            if !self.visible {
+                self.open(false);
+            }
+            return Ok(());
+        }
+        let window = &self.renderer.as_ref().unwrap().window;
+        let display = Display::current(window)?;
+        self.screen_origin = self.visible.then(|| crate::platform::top_left(window));
+        self.hide();
         self.serial = self.serial.wrapping_add(1);
         let token = self.serial;
         self.screen = Session::Loading(token);

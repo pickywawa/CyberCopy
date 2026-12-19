@@ -1,6 +1,6 @@
 [package]
 name = "cybercopy"
-version = "0.3.1"
+version = "0.4.0"
 edition = "2024"
 rust-version = "1.92"
 description = "Historique local du presse-papiers"
@@ -9,7 +9,7 @@ description = "Historique local du presse-papiers"
 anyhow = "1"
 dirs = "6"
 egui = "0.33.3"
-egui-phosphor = "0.11"
+egui-phosphor = { version = "0.11", features = ["regular", "fill"] }
 egui_glow = { version = "0.33.3", features = ["winit", "clipboard", "x11", "wayland"] }
 glutin = "0.32"
 glutin-winit = "0.5"
@@ -25,6 +25,7 @@ regex = "1"
 url = "2"
 zeroize = "1"
 rusqlite = "0.37"
+rfd = "0.18"
 
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2 = "0.6"

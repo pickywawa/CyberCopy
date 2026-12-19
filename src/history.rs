@@ -47,7 +47,12 @@ pub struct Settings {
     pub days: u32,
     pub count: u32,
     pub disk_mb: u32,
+    /// Legacy light/dark choice, used while `theme` is unset.
     pub dark: Option<bool>,
+    /// Name of the chosen theme; none follows the system.
+    pub theme: Option<String>,
+    /// Themes created or imported by the user.
+    pub themes: Vec<crate::theme::Theme>,
     pub thumbnails: bool,
     pub shortcut: usize,
     pub screen_mode: Format,
@@ -69,6 +74,8 @@ impl Default for Settings {
             count: 500,
             disk_mb: 250,
             dark: None,
+            theme: None,
+            themes: Vec::new(),
             thumbnails: true,
             shortcut: 0,
             screen_mode: Format::Png,
