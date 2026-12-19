@@ -6,7 +6,7 @@ CyberCopy réunit un historique chiffré du presse-papiers, un éditeur de captu
 
 **[Télécharger la version Mac universelle](https://github.com/pickywawa/CyberCopy/releases/latest)** · Intel et Apple Silicon
 
-Décompresser l’archive, déplacer CyberCopy dans Applications puis lancer l’app. Son icône apparaît dans la barre des menus.
+Ouvrir le DMG, glisser CyberCopy dans Applications puis lancer l’app. Son icône apparaît dans la barre des menus.
 
 | Raccourci | Action |
 | --- | --- |
@@ -148,11 +148,12 @@ cargo fmt --check
 
 ## Publication macOS
 
-GitHub Actions compile les deux architectures, exécute les tests et Clippy, puis produit une archive de développement. La signature de distribution reste locale. Le script de notarisation attend un répertoire privé `CERT_DIR` avec `developer-id.p12`, `p12.pass` et le certificat intermédiaire `g2.pem`, ainsi que les variables `SIGNING_IDENTITY`, `APPLE_API_KEY` (chemin du fichier AuthKey) et `APPLE_API_ISSUER`. Les clés ne sont pas incluses dans le dépôt.
+GitHub Actions compile les deux architectures, exécute les tests et Clippy, puis produit une archive de développement. La signature de distribution reste locale. Le script de notarisation attend un répertoire privé `CERT_DIR` avec `developer-id.p12`, `p12.pass` et le certificat intermédiaire `g2.pem`, ainsi que les variables `SIGNING_IDENTITY`, `APPLE_API_KEY` (chemin du fichier AuthKey) et `APPLE_API_ISSUER`. Les clés ne sont pas incluses dans le dépôt. Le script signe l’app, la place dans un DMG avec un lien vers Applications, puis signe, notarise et agrafe le DMG publié dans Releases.
 
 ```sh
 rustup target add aarch64-apple-darwin x86_64-apple-darwin
 UNIVERSAL=1 OUTPUT_DIR=dist/release ./scripts/package-macos.sh
+source ~/.config/cybercopy/env   # exporte CERT_DIR, SIGNING_IDENTITY, APPLE_API_KEY, APPLE_API_ISSUER
 ./scripts/notarize-macos.sh
 ```
 

@@ -11,7 +11,7 @@ tmp=$(mktemp -d)
 chain="$tmp/sign.keychain-db"
 cleanup() {
   security delete-keychain "$chain" >/dev/null 2>&1 || true
-  rmdir "$tmp" 2>/dev/null || true
+  rm -rf "$tmp"
 }
 trap cleanup EXIT
 password=$(openssl rand -hex 32)
@@ -23,11 +23,18 @@ security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$password
 security find-identity -v -p codesigning "$chain" | grep -F "$SIGNING_IDENTITY"
 codesign --force --keychain "$chain" --sign "$SIGNING_IDENTITY" --timestamp --options runtime "$app"
 codesign --verify --deep --strict "$app"
-zip="dist/release/CyberCopy-$version-macOS-universal.zip"
-ditto -c -k --keepParent "$app" "$zip"
-xcrun notarytool submit "$zip" --key "$APPLE_API_KEY" --key-id "${key_id#AuthKey_}" --issuer "$APPLE_API_ISSUER" --wait
-xcrun stapler staple "$app"
-xcrun stapler validate "$app"
-spctl --assess --type execute --verbose=4 "$app"
-ditto -c -k --keepParent "$app" "$zip"
-(cd dist/release && shasum -a 256 "$(basename "$zip")" >SHA256SUMS)
+# Disk image with the app and a link to Applications, signed then notarized.
+dmg="dist/release/CyberCopy-$version-macOS-universal.dmg"
+stage="$tmp/dmg"
+mkdir "$stage"
+ditto "$app" "$stage/CyberCopy.app"
+ln -s /Applications "$stage/Applications"
+rm -f "$dmg"
+hdiutil create -volname "CyberCopy $version" -srcfolder "$stage" -fs HFS+ -format UDZO -ov "$dmg"
+rm -rf "$stage"
+codesign --force --keychain "$chain" --sign "$SIGNING_IDENTITY" --timestamp "$dmg"
+xcrun notarytool submit "$dmg" --key "$APPLE_API_KEY" --key-id "${key_id#AuthKey_}" --issuer "$APPLE_API_ISSUER" --wait
+xcrun stapler staple "$dmg"
+xcrun stapler validate "$dmg"
+spctl --assess --type open --context context:primary-signature --verbose=4 "$dmg"
+(cd dist/release && shasum -a 256 "$(basename "$dmg")" >SHA256SUMS)
