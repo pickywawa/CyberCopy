@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE policyconfig PUBLIC "-//freedesktop//DTD PolicyKit Policy Configuration 1.0//EN"
+ "http://www.freedesktop.org/standards/PolicyKit/1/policyconfig.dtd">
+<policyconfig>
+  <vendor>CyberCopy</vendor>
+  <action id="app.cybercopy.reveal">
+    <description>Reveal a protected clipboard item</description>
+    <description xml:lang="fr">Révéler une copie protégée</description>
+    <message>CyberCopy needs your session password to reveal a protected item.</message>
+    <message xml:lang="fr">CyberCopy demande le mot de passe de ta session pour révéler une copie protégée.</message>
+    <defaults>
+      <allow_any>no</allow_any>
+      <allow_inactive>no</allow_inactive>
+      <allow_active>auth_self</allow_active>
+    </defaults>
+  </action>
+</policyconfig>

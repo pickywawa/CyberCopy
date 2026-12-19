@@ -169,7 +169,6 @@ impl History {
         Self::init(Connection::open_in_memory()?)
     }
 
-    #[cfg(target_os = "macos")]
     pub fn encrypted(path: &std::path::Path, key: &[u8]) -> Result<Self> {
         ensure!(key.len() == 32, "Clé invalide");
         let db = Connection::open(path)?;

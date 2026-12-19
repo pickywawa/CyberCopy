@@ -2,6 +2,7 @@
 mod auth;
 mod history;
 mod icon;
+mod menu;
 mod platform;
 mod preview;
 mod privacy;
@@ -26,7 +27,9 @@ use std::{
     thread::JoinHandle,
     time::Instant,
 };
-use tray_icon::{MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, TrayIconEvent};
+use tray_icon::{
+    MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, TrayIconEvent, menu::MenuEvent,
+};
 use ui::{Action, Popup};
 use winit::{
     application::ApplicationHandler,
@@ -52,7 +55,11 @@ enum Event {
     Authenticated(u64, Option<auth::Grant>),
     Revealed(u64, i64, Option<zeroize::Zeroizing<String>>),
     Previews,
+    Menu(MenuEvent),
 }
+
+/// Screen capture is available on this system.
+pub const CAPTURE: bool = cfg!(target_os = "macos");
 
 fn shortcut_label(i: usize) -> &'static str {
     if cfg!(target_os = "macos") {
@@ -83,13 +90,18 @@ fn shortcut(i: usize) -> HotKey {
     HotKey::new(Some(mods), code)
 }
 
-fn tray_icon() -> Result<TrayIcon> {
+fn tray_icon(menu: &tray_icon::menu::Menu) -> Result<TrayIcon> {
     let icon = icon::tray()?;
-    Ok(TrayIconBuilder::new()
+    let builder = TrayIconBuilder::new()
         .with_tooltip("CyberCopy")
-        .with_icon_templated(icon)
-        .with_menu_on_left_click(false)
-        .build()?)
+        .with_menu(Box::new(menu.clone()))
+        // Left click opens the history panel, right click the menu.
+        .with_menu_on_left_click(false);
+    #[cfg(target_os = "macos")]
+    let builder = builder.with_icon_templated(icon);
+    #[cfg(not(target_os = "macos"))]
+    let builder = builder.with_icon(icon);
+    Ok(builder.build()?)
 }
 
 #[derive(Default, PartialEq)]
@@ -104,6 +116,7 @@ struct CyberCopy {
     proxy: EventLoopProxy<Event>,
     renderer: Option<Renderer>,
     tray: Option<TrayIcon>,
+    menu: menu::TrayMenu,
     hotkeys: Option<GlobalHotKeyManager>,
     registered: Option<HotKey>,
     worker: Option<(Sender<Command>, JoinHandle<()>)>,
@@ -152,7 +165,11 @@ impl CyberCopy {
                 let _ = p.send_event(Event::Open(true));
             }
         }));
-        self.tray = Some(tray_icon()?);
+        let p = self.proxy.clone();
+        MenuEvent::set_event_handler(Some(Arc::new(move |e: MenuEvent| {
+            let _ = p.send_event(Event::Menu(e));
+        })));
+        self.tray = Some(tray_icon(&self.menu.menu)?);
         let p = self.proxy.clone();
         GlobalHotKeyEvent::set_event_handler(Some(move |e: GlobalHotKeyEvent| {
             if e.state == HotKeyState::Pressed {
@@ -223,7 +240,13 @@ impl CyberCopy {
             #[cfg(target_os = "macos")]
             platform::show_at(&r.window, from_tray, self.screen_origin.take());
             #[cfg(not(target_os = "macos"))]
-            platform::show(&r.window, from_tray);
+            platform::show(
+                &r.window,
+                self.tray
+                    .as_ref()
+                    .and_then(TrayIcon::rect)
+                    .filter(|_| from_tray),
+            );
             r.window.request_redraw();
         }
     }
@@ -278,7 +301,13 @@ impl CyberCopy {
             return;
         }
         self.serial = self.serial.wrapping_add(1);
-        self.prompt = auth::request(self.serial, id, purpose, self.proxy.clone());
+        self.prompt = auth::request(
+            self.serial,
+            id,
+            purpose,
+            self.proxy.clone(),
+            &self.renderer.as_ref().unwrap().window,
+        );
         self.popup.authenticating = self.prompt.is_some();
         if self.prompt.is_none() {
             self.popup.warning =
@@ -571,6 +600,11 @@ impl ApplicationHandler<Event> for CyberCopy {
             Event::Warning(msg) => self.popup.warning = Some(msg),
             Event::MemoryOnly => self.popup.memory = true,
             Event::Rows(rows) => {
+                if self.menu.update(&rows)
+                    && let Some(tray) = &self.tray
+                {
+                    tray.set_menu(Some(Box::new(self.menu.menu.clone())));
+                }
                 self.popup.rows(rows);
                 #[cfg(target_os = "macos")]
                 if self.popup.demo && std::env::args().any(|a| a == "--verify-stream") {
@@ -614,6 +648,28 @@ impl ApplicationHandler<Event> for CyberCopy {
                 }
                 el.exit();
             }
+            Event::Menu(e) => match self.menu.choice(&e) {
+                Some(menu::Choice::Restore(id)) => {
+                    if self.restoring == RestoreState::Idle {
+                        self.restoring = RestoreState::Waiting;
+                        self.send(Command::Restore(id));
+                    }
+                }
+                Some(menu::Choice::Open) => {
+                    if !self.visible {
+                        self.open(false);
+                    }
+                }
+                #[cfg(target_os = "macos")]
+                Some(menu::Choice::Capture) => {
+                    self.hide();
+                    self.screen_event(screen::Message::Begin);
+                }
+                #[cfg(not(target_os = "macos"))]
+                Some(menu::Choice::Capture) => {}
+                Some(menu::Choice::Quit) => el.exit(),
+                None => {}
+            },
             Event::Repaint(at) => {
                 if self.visible {
                     self.next_frame = Some(self.next_frame.map_or(at, |n| n.min(at)));
@@ -707,6 +763,7 @@ fn main() -> Result<()> {
         proxy: event_loop.create_proxy(),
         renderer: None,
         tray: None,
+        menu: menu::TrayMenu::new(),
         hotkeys: None,
         registered: None,
         worker: None,

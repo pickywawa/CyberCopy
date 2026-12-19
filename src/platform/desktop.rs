@@ -1,39 +1,100 @@
-//! Experimental adapters for Windows and X11. No persistent plaintext fallback.
+//! Windows and Linux adapters. No persistent plaintext fallback.
 use crate::history::{Clip, History, Settings, decode, png};
-use anyhow::{Result, bail};
+use anyhow::{Context, Result, bail};
 use arboard::Clipboard;
 use image::{DynamicImage, RgbaImage};
 use sha2::{Digest, Sha256};
 use std::path::Path;
 use winit::{dpi::PhysicalPosition, window::Window};
 
-pub fn open_history(_: &Path) -> Result<History> {
-    History::memory()
+const SERVICE: &str = "app.cybercopy.history";
+
+/// SQLCipher database whose random key lives in the system secret store:
+/// Credential Manager on Windows, Secret Service (GNOME Keyring, KWallet) on Linux.
+pub fn open_history(dir: &Path) -> Result<History> {
+    let path = dir.join("history.db");
+    let entry = keyring::Entry::new(SERVICE, "local")?;
+    let key = match entry.get_secret() {
+        Ok(key) => key,
+        Err(keyring::Error::NoEntry) if !path.exists() => {
+            let mut key = vec![0; 32];
+            getrandom::fill(&mut key)
+                .map_err(|_| anyhow::anyhow!("Génération de clé impossible"))?;
+            entry.set_secret(&key)?;
+            // Read back: some stores accept writes they cannot return.
+            anyhow::ensure!(entry.get_secret()? == key, "Coffre de secrets incohérent");
+            key
+        }
+        Err(e) => return Err(e.into()),
+    };
+    History::encrypted(&path, &key)
 }
 pub fn applications() -> Vec<(String, String)> {
     vec![]
 }
-pub fn login() -> Option<bool> {
-    None
+
+fn launcher() -> Result<auto_launch::AutoLaunch> {
+    // Inside an AppImage the executable is a temporary mount: register the image itself.
+    let exe = std::env::var_os("APPIMAGE")
+        .map(std::path::PathBuf::from)
+        .map_or_else(std::env::current_exe, Ok)?;
+    Ok(auto_launch::AutoLaunchBuilder::new()
+        .set_app_name("CyberCopy")
+        .set_app_path(exe.to_str().context("Chemin de l’application illisible")?)
+        .build()?)
 }
-pub fn set_login(_: bool) -> Result<()> {
-    bail!("Démarrage à la connexion disponible sur Mac uniquement")
+pub fn login() -> Option<bool> {
+    if cfg!(debug_assertions) {
+        return None;
+    }
+    launcher().ok()?.is_enabled().ok()
+}
+pub fn set_login(on: bool) -> Result<()> {
+    let launcher = launcher()?;
+    if on {
+        launcher.enable()?;
+    } else if launcher.is_enabled().unwrap_or(false) {
+        launcher.disable()?;
+    }
+    if launcher.is_enabled()? != on {
+        bail!("Le lancement à la connexion n’a pas pu être modifié");
+    }
+    Ok(())
 }
 pub fn open_privacy(_: crate::ui::Permission) {}
 pub fn relaunch() -> bool {
     false
 }
-pub fn show(window: &Window, _: bool) {
-    if let Some(m) = window
+/// Next to the tray icon when the system reports where it is (Windows, some Linux panels),
+/// otherwise centred on the active screen.
+pub fn show(window: &Window, near: Option<tray_icon::Rect>) {
+    let size = window.outer_size();
+    let monitor = window
         .current_monitor()
-        .or_else(|| window.primary_monitor())
-    {
-        let size = window.outer_size();
-        let p = m.position();
-        window.set_outer_position(PhysicalPosition::new(
-            p.x + m.size().width.saturating_sub(size.width) as i32 / 2,
-            p.y + m.size().height.saturating_sub(size.height) as i32 / 2,
-        ));
+        .or_else(|| window.primary_monitor());
+    let position = match (near, &monitor) {
+        (Some(icon), Some(m)) => {
+            let (mx, my) = (m.position().x, m.position().y);
+            let (mw, mh) = (m.size().width as i32, m.size().height as i32);
+            let (w, h) = (size.width as i32, size.height as i32);
+            let (ix, iy) = (icon.position.x as i32, icon.position.y as i32);
+            let x = (ix + icon.size.width as i32 / 2 - w / 2).clamp(mx + 8, mx + mw - w - 8);
+            // Taskbar at the bottom: open above the icon, else below it.
+            let y = if iy > my + mh / 2 {
+                iy - h - 8
+            } else {
+                iy + icon.size.height as i32 + 8
+            };
+            Some(PhysicalPosition::new(x, y.clamp(my, my + mh - h)))
+        }
+        (None, Some(m)) => Some(PhysicalPosition::new(
+            m.position().x + m.size().width.saturating_sub(size.width) as i32 / 2,
+            m.position().y + m.size().height.saturating_sub(size.height) as i32 / 2,
+        )),
+        _ => None,
+    };
+    if let Some(p) = position {
+        window.set_outer_position(p);
     }
     window.set_visible(true);
     window.focus_window();
