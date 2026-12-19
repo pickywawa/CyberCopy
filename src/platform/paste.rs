@@ -68,7 +68,7 @@ impl Paste {
     }
 
     pub fn needs_permission(&self) -> bool {
-        self.prompted && !CGPreflightPostEventAccess()
+        !CGPreflightPostEventAccess()
     }
 
     // Called after the popup has hidden. Never replay a paste after a permission dialog.

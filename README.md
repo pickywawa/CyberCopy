@@ -13,8 +13,15 @@ Décompresser l’archive, déplacer CyberCopy dans Applications puis lancer l�
 | Ctrl + Maj + Cmd + V | Ouvrir les copies récentes |
 | Ctrl + Maj + Cmd + S | Cadrer une capture ou arrêter un enregistrement |
 | Entrée | Coller une entrée, valider une capture ou copier tout le texte reconnu |
+| Cmd + F | Sélectionner la recherche dans l’historique |
 | Cmd + C | Copier une sélection de texte OCR |
 | Échap | Revenir ou annuler |
+
+<p align="center">
+  <img src="docs/historique.png" alt="Historique en mode nuit avec des données de démonstration" width="31%">
+  <img src="docs/apercu.png" alt="Aperçu d’une image" width="31%">
+  <img src="docs/reglages.png" alt="Réglages généraux en mode clair" width="31%">
+</p>
 
 ## Essayer sur Mac
 
@@ -24,12 +31,12 @@ En développement, ouvrir `dist/CyberCopy.app`. Les compilations locales et les 
 2. Copier du texte ou une image, par exemple une capture directement envoyée au presse-papiers avec **Ctrl + Maj + Cmd + 4**. Un fichier copié dans le Finder n’est pas lu.
 3. Placer le curseur dans le champ de destination. Cliquer sur les deux feuilles de la barre des menus ou presser **Ctrl + Maj + Cmd + V**. La fenêtre s’ouvre près de l’icône au clic et au centre de l’écran du pointeur au clavier.
 4. Saisir une recherche, choisir un filtre ou utiliser les flèches. Cliquer sur une ligne ou appuyer sur **Entrée** pour coller le texte ou l’image dans l’application précédente. **Échap** ferme la fenêtre sans modifier la copie.
-5. Pour regarder une image sans la coller, cliquer sur l’**œil** à droite de la ligne. Utiliser les loupes, la molette ou un double-clic pour zoomer, puis faire glisser l’image pour l’explorer. **Échap** ou la flèche de retour ramène aux résultats de recherche. L’aperçu reste accessible si les miniatures sont désactivées.
+5. Pour regarder une image sans la coller, cliquer sur l’**œil** à droite de la ligne. Utiliser les loupes, la molette ou un double-clic pour zoomer, puis faire glisser l’image pour l’explorer. **Échap** ou la flèche de retour ramène aux résultats de recherche. Dans l’aperçu, **Entrée** ou **Copier** place le PNG original dans le presse-papiers sans le coller. Le bouton de téléchargement enregistre une copie non chiffrée dans **Téléchargements**. macOS peut demander l’accès à ce dossier.
 6. Survoler une entrée pour l’épingler ou la supprimer. La pause suspend la surveillance. La roue dentée donne accès aux réglages et à **Quitter CyberCopy**.
 
 Le collage direct est activé par défaut sur Mac. Lors du premier essai, macOS peut demander d’autoriser CyberCopy dans **Réglages Système → Confidentialité et sécurité → Accessibilité**. Une fois [l’autorisation accordée](https://support.apple.com/fr-fr/guide/mac-help/mh43185/mac), sélectionner de nouveau la copie. Si nécessaire, relancer CyberCopy.
 
-CyberCopy ne transmet la commande **Cmd + V** qu’à l’application qui était active avant l’ouverture de la popup, une fois que celle-ci a repris le focus. Si l’autorisation manque, si la cible change ou si la destination ne prend pas en charge le contenu, le collage peut être effectué manuellement avec **Cmd + V** tant que la copie est toujours disponible. Pour conserver le fonctionnement manuel, décocher **Coller directement au clic ou avec Entrée** dans les réglages.
+CyberCopy ne transmet la commande **Cmd + V** qu’à l’application qui était active avant l’ouverture de la popup, une fois que celle-ci a repris le focus. Si l’autorisation manque, si la cible change ou si la destination ne prend pas en charge le contenu, le collage peut être effectué manuellement avec **Cmd + V** tant que la copie est toujours disponible. Pour conserver le fonctionnement manuel, décocher **Coller au clic ou avec Entrée** dans les réglages.
 
 La fermeture de la popup laisse l’application active en arrière-plan. Si l’ouverture à la connexion reste désactivée, vérifier les éléments d’ouverture dans Réglages Système → Général. Le réglage utilise `SMAppService` et apparaît uniquement dans la version empaquetée.
 
@@ -90,7 +97,7 @@ CyberCopy utilise l’application déclarée dans [les métadonnées du presse-p
 
 Pour un site web, CyberCopy extrait uniquement le nom d’hôte HTTP ou HTTPS fourni par [Chromium](https://chromium.googlesource.com/chromium/src/%2B/refs/heads/main/ui/base/clipboard/clipboard_constants_mac.mm) ou un en-tête HTML `SourceURL`. Il ne consulte pas l’historique de navigation. Un lien copié reste du texte et ne sert pas à déterminer sa propre provenance.
 
-Dans **Réglages → Applications exclues**, choisir **Ouvertes** ou ajouter le nom exact de l’application ou son identifiant, par exemple `com.apple.Safari`. La comparaison ignore la casse et les accents. Une correspondance sur la source déclarée ou sur l’application active exclut les prochaines copies, textes et images. Les anciennes restent dans la liste. L’exclusion dépend des informations disponibles et peut échouer si la source manque ou est erronée.
+Dans **Réglages → Confidentialité → Applications exclues**, choisir **Ouvertes** ou ajouter le nom exact de l’application ou son identifiant, par exemple `com.apple.Safari`. La comparaison ignore la casse et les accents. Une correspondance sur la source déclarée ou sur l’application active exclut les prochaines copies, textes et images. Les anciennes restent dans la liste. L’exclusion dépend des informations disponibles et peut échouer si la source manque ou est erronée.
 
 ## Données et limites
 

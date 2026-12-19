@@ -103,7 +103,7 @@ pub fn reset(window: &Window) {
     let win = panel(window);
     win.setLevel(3);
     win.setHasShadow(true);
-    win.setContentSize(NSSize::new(442., 548.));
+    win.setContentSize(NSSize::new(442., 632.));
     window.set_cursor(winit::window::CursorIcon::Default);
 }
 
@@ -372,11 +372,11 @@ pub fn verify(window: &Window, proxy: winit::event_loop::EventLoopProxy<crate::E
                     .context("Fenêtre de démonstration introuvable")?;
                 SCContentFilter::initWithDesktopIndependentWindow(SCContentFilter::alloc(), &target)
             };
-            let rect = Rect::from_min_size(pos2(0., 0.), vec2(442., 548.));
-            let frames = Frames::with_filter(filter, vec![], rect, [442, 548], 10, false)?;
+            let rect = Rect::from_min_size(pos2(0., 0.), vec2(442., 632.));
+            let frames = Frames::with_filter(filter, vec![], rect, [442, 632], 10, false)?;
             let frame = frames.rx.recv_timeout(Duration::from_secs(5))?;
             ensure!(
-                frame.dimensions() == (442, 548)
+                frame.dimensions() == (442, 632)
                     && frame.pixels().any(|p| p[2] > 150 && p[0] < 130),
                 "Image de démonstration incorrecte"
             );

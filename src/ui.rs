@@ -37,17 +37,21 @@ pub struct Popup {
     query: String,
     category: usize,
     selected: usize,
+    pane: usize,
     confirm: bool,
     focus: bool,
     thumbs: HashMap<i64, TextureHandle>,
     preview: Option<Preview>,
 }
-const VIOLET: C = C::from_rgb(84, 76, 207);
+pub(crate) const VIOLET: C = C::from_rgb(80, 67, 233);
 const RED: C = C::from_rgb(217, 78, 94);
 pub(crate) fn glyph(ui: &mut Ui, g: &str, name: &str) -> bool {
-    ui.add_sized([28., 28.], Button::new(Text::new(g).size(19.)).frame(false))
-        .on_hover_text(name)
-        .clicked()
+    ui.add_sized(
+        [28., 28.],
+        Button::new(Text::new(g).size(18.).color(muted(ui))).frame(false),
+    )
+    .on_hover_text(name)
+    .clicked()
 }
 
 pub(crate) fn muted(ui: &Ui) -> C {
@@ -66,17 +70,102 @@ fn accent(ui: &Ui) -> C {
 }
 fn tint(ui: &Ui) -> C {
     if ui.visuals().dark_mode {
-        C::from_rgb(48, 44, 74)
+        C::from_rgb(39, 39, 72)
     } else {
         C::from_rgb(239, 236, 255)
     }
 }
+fn inset(ui: &Ui) -> C {
+    if ui.visuals().dark_mode {
+        C::from_rgb(12, 17, 26)
+    } else {
+        C::from_rgb(244, 245, 249)
+    }
+}
+fn card(ui: &mut Ui, content: impl FnOnce(&mut Ui)) {
+    Frame::new()
+        .fill(inset(ui))
+        .corner_radius(10.)
+        .inner_margin(12)
+        .show(ui, |ui| {
+            ui.set_min_width(ui.available_width());
+            content(ui);
+        });
+}
+fn tabs(ui: &mut Ui, labels: &[&str], current: &mut usize) -> bool {
+    let mut clicked = false;
+    Frame::new()
+        .fill(inset(ui))
+        .inner_margin(3)
+        .corner_radius(9.)
+        .show(ui, |ui| {
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 2.;
+                ui.spacing_mut().button_padding.x = 1.;
+                let w = (ui.available_width() + 2.) / labels.len() as f32 - 2.;
+                for (idx, label) in labels.iter().enumerate() {
+                    let on = *current == idx;
+                    let button = Button::new(Text::new(*label).size(12.5).color(if on {
+                        C::WHITE
+                    } else {
+                        muted(ui)
+                    }))
+                    .corner_radius(6.)
+                    .fill(if on { VIOLET } else { C::TRANSPARENT })
+                    .stroke(Stroke::NONE);
+                    if ui.add_sized([w, 26.], button).clicked() {
+                        *current = idx;
+                        clicked = true;
+                    }
+                }
+            });
+        });
+    clicked
+}
+fn switch(ui: &mut Ui, label: &str, value: &mut bool) -> bool {
+    let (r, response) = ui.allocate_exact_size(vec2(ui.available_width(), 26.), Sense::click());
+    let clicked = response.on_hover_cursor(CursorIcon::PointingHand).clicked();
+    if clicked {
+        *value = !*value;
+    }
+    let track = Rect::from_center_size(r.right_center() - vec2(18., 0.), vec2(36., 21.));
+    ui.painter()
+        .rect_filled(track, 11., if *value { VIOLET } else { muted(ui) });
+    ui.painter().circle_filled(
+        track.center() + vec2(if *value { 7.5 } else { -7.5 }, 0.),
+        8.,
+        C::WHITE,
+    );
+    ui.painter().text(
+        r.left_center(),
+        Align2::LEFT_CENTER,
+        label,
+        FontId::proportional(14.),
+        ui.visuals().text_color(),
+    );
+    clicked
+}
+fn keycap(ui: &mut Ui, key: &str) {
+    Frame::new()
+        .fill(muted(ui).gamma_multiply(0.10))
+        .stroke(Stroke::new(1_f32, muted(ui).gamma_multiply(0.22)))
+        .corner_radius(4.)
+        .inner_margin(Margin::symmetric(4, 1))
+        .show(ui, |ui| {
+            ui.label(Text::new(key).size(11.).color(muted(ui)));
+        });
+}
 fn section(ui: &mut Ui, title: &str) {
     ui.add_space(9.);
-    ui.label(Text::new(title).color(accent(ui)).strong().size(14.));
+    ui.label(
+        Text::new(title.to_uppercase())
+            .color(muted(ui))
+            .strong()
+            .size(11.),
+    );
     ui.add_space(3.);
 }
-fn age(date: i64) -> String {
+pub(crate) fn age(date: i64) -> String {
     match (now() - date).max(0) {
         0..60 => "à l’instant".into(),
         n @ 60..3600 => format!("{} min", n / 60),
@@ -93,6 +182,13 @@ fn activate_entry(e: &Entry) -> Action {
 }
 
 impl Popup {
+    pub fn image_status(&mut self, id: i64, msg: &'static str) {
+        if let Some(view) = &mut self.preview
+            && view.id == id
+        {
+            view.status = Some(msg);
+        }
+    }
     pub fn open_preview(&mut self, entry: &Entry) -> Command {
         self.preview = Some(Preview::new(entry));
         Command::Preview(entry.id)
@@ -163,9 +259,9 @@ impl Popup {
         }
         let dark = ctx.style().visuals.dark_mode;
         let bg = if dark {
-            C::from_rgb(19, 21, 29)
+            C::from_rgb(19, 25, 35)
         } else {
-            C::from_rgb(246, 247, 252)
+            C::from_rgb(255, 255, 255)
         };
         CentralPanel::default()
             .frame(
@@ -189,7 +285,7 @@ impl Popup {
                     return;
                 }
                 if let Some(view) = &mut self.preview {
-                    if view.draw(ui) {
+                    if view.draw(ui, &mut action) {
                         self.preview = None;
                         ctx.request_repaint();
                     }
@@ -202,7 +298,7 @@ impl Popup {
                         }
                     } else {
                         let (r, _) = ui.allocate_exact_size(vec2(31., 31.), Sense::hover());
-                        ui.painter().rect_filled(r, 9., VIOLET);
+                        ui.painter().rect_filled(r, 8., C::from_rgb(53, 60, 74));
                         ui.painter().text(
                             r.center(),
                             Align2::CENTER_CENTER,
@@ -214,8 +310,11 @@ impl Popup {
                     ui.label(
                         Text::new(if self.prefs { "Réglages" } else { "CyberCopy" })
                             .strong()
-                            .size(19.),
+                            .size(17.),
                     );
+                    if s.enabled && !self.prefs {
+                        self.badge(ui, s);
+                    }
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                         if glyph(ui, icon::X, "Masquer") {
                             action = Some(Action::Hide)
@@ -231,34 +330,17 @@ impl Popup {
                             ) {
                                 s.paused = !s.paused;
                             }
-                            #[cfg(target_os="macos")]
-                            if glyph(ui,icon::CAMERA,"Capturer l’écran · Ctrl + Maj + Cmd + S"){action=Some(Action::Screen);}
-                            let label = if self.demo {
-                                "Démo"
-                            } else if !s.recording() {
-                                "En pause"
-                            } else if self.memory {
-                                "Mémoire"
-                            } else {
-                                "Actif"
-                            };
-                            ui.label(Text::new(label).size(12.).color(muted(ui)));
-                            let (dot, _) = ui.allocate_exact_size(vec2(7., 7.), Sense::hover());
-                            ui.painter().circle_filled(
-                                dot.center(),
-                                3.4,
-                                if s.recording() {
-                                    C::from_rgb(34, 177, 128)
-                                } else {
-                                    C::from_rgb(224, 149, 51)
-                                },
-                            );
+                            #[cfg(target_os = "macos")]
+                            if glyph(ui, icon::CAMERA, "Capturer l’écran · Ctrl + Maj + Cmd + S")
+                            {
+                                action = Some(Action::Screen);
+                            }
                         }
                     });
                 });
                 ui.add_space(5.);
                 if s.direct_paste && self.needs_permission && !self.demo {
-                    ui.label(Text::new("Copie seule. Pour coller directement, autorise CyberCopy dans Réglages Système > Confidentialité et sécurité > Accessibilité.").size(13.).color(muted(ui)));
+                    self.permission_banner(ui);
                 }
                 if let Some(msg) = self.warning.clone() {
                     ui.horizontal_wrapped(|ui| {
@@ -277,6 +359,69 @@ impl Popup {
                 }
             });
         action
+    }
+
+    fn badge(&self, ui: &mut Ui, s: &Settings) {
+        let label = if self.demo {
+            "Démo"
+        } else if !s.recording() {
+            "En pause"
+        } else if self.memory {
+            "Mémoire"
+        } else {
+            "Actif"
+        };
+        let color = if !s.recording() {
+            C::from_rgb(214, 144, 36)
+        } else if ui.visuals().dark_mode {
+            C::from_rgb(68, 210, 158)
+        } else {
+            C::from_rgb(10, 131, 90)
+        };
+        let text = ui
+            .painter()
+            .layout_no_wrap(label.to_owned(), FontId::proportional(11.), color);
+        let (rect, _) = ui.allocate_exact_size(vec2(text.size().x + 25., 20.), Sense::hover());
+        ui.painter()
+            .rect_filled(rect, 10., color.gamma_multiply(0.13));
+        ui.painter()
+            .circle_filled(rect.left_center() + vec2(9., 0.), 3., color);
+        ui.painter().galley(
+            rect.left_center() + vec2(16., -text.size().y / 2.),
+            text,
+            color,
+        );
+    }
+    fn permission_banner(&mut self, ui: &mut Ui) {
+        let mut open = false;
+        Frame::new()
+            .fill(tint(ui))
+            .corner_radius(9.)
+            .inner_margin(10)
+            .show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    ui.label(Text::new(icon::INFO).color(accent(ui)).size(20.));
+                    ui.vertical(|ui| {
+                        ui.set_width(245.);
+                        let message =
+                            "Mode copie seule. Autorise l’Accessibilité pour coller directement.";
+                        ui.label(Text::new(message).size(13.));
+                    });
+                    let button = Button::new(Text::new("Autoriser").color(C::WHITE)).fill(VIOLET);
+                    open = ui.add(button).clicked();
+                });
+            });
+        if open {
+            let url =
+                "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility";
+            if !std::process::Command::new("/usr/bin/open")
+                .arg(url)
+                .status()
+                .is_ok_and(|status| status.success())
+            {
+                self.warning = Some("Ouvre Accessibilité dans les réglages système.".into());
+            }
+        }
     }
 
     fn welcome(&mut self, ui: &mut Ui, s: &mut Settings, action: &mut Option<Action>) {
@@ -356,103 +501,149 @@ impl Popup {
     }
 
     fn settings(&mut self, ui: &mut Ui, s: &mut Settings, action: &mut Option<Action>) {
-        ScrollArea::vertical().id_salt("prefs").show(ui, |ui| {
-            self.preferences(ui, s, action);
+        if tabs(
+            ui,
+            &["Général", "Capture", "Confidentialité", "Stockage"],
+            &mut self.pane,
+        ) {
+            self.confirm = false;
+        }
+        let height = ui.available_height() - 44.;
+        ScrollArea::vertical()
+            .max_height(height)
+            .auto_shrink([false, false])
+            .id_salt(("prefs", self.pane))
+            .show(ui, |ui| {
+                self.preferences(ui, s, action);
+            });
+        ui.separator();
+        ui.horizontal(|ui| {
+            if ui.button("Quitter CyberCopy").clicked() {
+                *action = Some(Action::Quit)
+            }
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                ui.label(Text::new("Retour").color(muted(ui)).size(12.));
+                keycap(ui, "esc");
+            });
         });
     }
 
     fn preferences(&mut self, ui: &mut Ui, s: &mut Settings, action: &mut Option<Action>) {
-        self.privacy_settings(ui, s);
-        section(ui, "Général");
-        if let Some(login) = &mut self.login
-            && ui.checkbox(login, "Ouvrir à la connexion").changed()
-        {
-            *action = Some(Action::Login(*login));
-        }
-        ui.horizontal(|ui| {
-            ui.label("Apparence");
-            let themes = [
-                (None, "Système"),
-                (Some(false), "Clair"),
-                (Some(true), "Sombre"),
-            ];
-            for (value, label) in themes {
-                ui.selectable_value(&mut s.dark, value, label);
-            }
-        });
-        ui.horizontal(|ui| {
-            ui.label("Raccourci");
-            ComboBox::from_id_salt("shortcut")
-                .selected_text(shortcut_label(s.shortcut))
-                .show_ui(ui, |ui| {
-                    for i in 0..3 {
-                        ui.selectable_value(&mut s.shortcut, i, shortcut_label(i));
+        match self.pane {
+            0 => {
+                section(ui, "Démarrage");
+                card(ui, |ui| {
+                    if let Some(login) = &mut self.login {
+                        if switch(ui, "Ouvrir à la connexion", login) {
+                            *action = Some(Action::Login(*login));
+                        }
+                        ui.separator();
+                    }
+                    if cfg!(target_os = "macos") {
+                        switch(ui, "Coller au clic ou avec Entrée", &mut s.direct_paste);
+                        ui.label(
+                            Text::new("Sinon, l’élément est seulement copié.")
+                                .color(muted(ui))
+                                .size(12.),
+                        );
                     }
                 });
-        });
-        if cfg!(target_os = "macos") && !self.demo {
-            ui.checkbox(
-                &mut s.direct_paste,
-                "Coller directement au clic ou avec Entrée",
-            )
-            .on_hover_text(
-                "Nécessite l’autorisation Accessibilité de macOS. Décoche pour copier uniquement.",
-            );
-        }
-        #[cfg(target_os = "macos")]
-        {
-            section(ui, "Capture d’écran");
-            ui.label("Ctrl + Maj + Cmd + S · Entrée pour valider · Échap pour annuler");
-            ui.label(Text::new("Les captures manuelles incluent tout ce qui est visible dans le cadre. Vérifie les informations sensibles avant de valider.").size(12.).color(muted(ui)));
-        }
-        section(ui, "Presse-papiers");
-        ui.checkbox(&mut s.paused, "Suspendre la capture");
-        ui.horizontal(|ui| {
-            ui.checkbox(&mut s.texts, "Textes");
-            ui.checkbox(&mut s.images, "Images");
-            ui.checkbox(&mut s.thumbnails, "Miniatures");
-        });
-        section(ui, "Conservation");
-        ui.add(Slider::new(&mut s.days, 1..=90).text("jours"));
-        ui.add(Slider::new(&mut s.count, 10..=1000).text("éléments"));
-        ui.add(Slider::new(&mut s.disk_mb, 50..=1000).text("Mio"));
-        let notice = "Les limites s’appliquent immédiatement. Les épingles échappent à l’expiration, mais comptent dans les quotas.";
-        ui.label(Text::new(notice).size(12.).color(muted(ui)));
-        let bytes = self.entries.iter().map(|e| e.size).sum::<usize>();
-        let mode = if self.memory || self.demo {
-            "Mémoire seule"
-        } else {
-            "Base locale chiffrée"
-        };
-        ui.label(format!(
-            "{} copies · {:.2} Mio · {mode}",
-            self.entries.len(),
-            bytes as f32 / MIB as f32
-        ));
-        ui.add_space(5.);
-        if self.confirm {
-            ui.label("Supprimer aussi toutes les épingles ?");
-            ui.horizontal(|ui| {
-                if ui.button(Text::new("Tout effacer").color(RED)).clicked() {
-                    *action = Some(Action::Send(Command::Remove(None)));
-                    self.confirm = false;
+                section(ui, "Apparence");
+                card(ui, |ui| {
+                    ui.horizontal(|ui| {
+                        ui.label("Thème");
+                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                            ComboBox::from_id_salt("theme")
+                                .width(145.)
+                                .selected_text(match s.dark {
+                                    None => "Système",
+                                    Some(false) => "Clair",
+                                    Some(true) => "Nuit",
+                                })
+                                .show_ui(ui, |ui| {
+                                    for (value, label) in [
+                                        (None, "Système"),
+                                        (Some(false), "Clair"),
+                                        (Some(true), "Nuit"),
+                                    ] {
+                                        ui.selectable_value(&mut s.dark, value, label);
+                                    }
+                                });
+                        });
+                    });
+                });
+                section(ui, "Raccourci");
+                card(ui, |ui| {
+                    ui.horizontal(|ui| {
+                        ui.label("Ouvrir CyberCopy");
+                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                            ComboBox::from_id_salt("shortcut")
+                                .width(145.)
+                                .selected_text(shortcut_label(s.shortcut))
+                                .show_ui(ui, |ui| {
+                                    for i in 0..3 {
+                                        ui.selectable_value(&mut s.shortcut, i, shortcut_label(i));
+                                    }
+                                });
+                        });
+                    });
+                });
+            }
+            1 => {
+                #[cfg(target_os = "macos")]
+                {
+                    section(ui, "Capture d’écran");
+                    ui.label("Ctrl + Maj + Cmd + S · Entrée pour valider · Échap pour annuler");
+                    ui.label(Text::new("Les captures manuelles incluent tout ce qui est visible dans le cadre. Vérifie les informations sensibles avant de valider.").size(12.).color(muted(ui)));
                 }
-                if ui.button("Annuler").clicked() {
-                    self.confirm = false;
+                section(ui, "Presse-papiers");
+                card(ui, |ui| {
+                    switch(ui, "Suspendre la capture", &mut s.paused);
+                    switch(ui, "Textes", &mut s.texts);
+                    switch(ui, "Images", &mut s.images);
+                    switch(ui, "Miniatures", &mut s.thumbnails);
+                });
+            }
+            2 => self.privacy_settings(ui, s),
+            _ => {
+                section(ui, "Conservation");
+                ui.add(Slider::new(&mut s.days, 1..=90).text("jours"));
+                ui.add(Slider::new(&mut s.count, 10..=1000).text("éléments"));
+                ui.add(Slider::new(&mut s.disk_mb, 50..=1000).text("Mio"));
+                let notice = "Les limites s’appliquent immédiatement. Les épingles échappent à l’expiration, mais comptent dans les quotas.";
+                ui.label(Text::new(notice).size(12.).color(muted(ui)));
+                let bytes = self.entries.iter().map(|e| e.size).sum::<usize>();
+                let mode = if self.memory || self.demo {
+                    "Mémoire seule"
+                } else {
+                    "Base locale chiffrée"
+                };
+                ui.label(format!(
+                    "{} copies · {:.2} Mio · {mode}",
+                    self.entries.len(),
+                    bytes as f32 / MIB as f32
+                ));
+                ui.add_space(5.);
+                if self.confirm {
+                    ui.label("Supprimer aussi toutes les épingles ?");
+                    ui.horizontal(|ui| {
+                        if ui.button(Text::new("Tout effacer").color(RED)).clicked() {
+                            *action = Some(Action::Send(Command::Remove(None)));
+                            self.confirm = false;
+                        }
+                        if ui.button("Annuler").clicked() {
+                            self.confirm = false;
+                        }
+                    });
+                } else if ui
+                    .button(Text::new("Vider l’historique…").color(RED))
+                    .clicked()
+                {
+                    self.confirm = true;
                 }
-            });
-        } else if ui
-            .button(Text::new("Vider l’historique…").color(RED))
-            .clicked()
-        {
-            self.confirm = true;
-        }
-        ui.separator();
-        if ui.button("Quitter CyberCopy").clicked() {
-            *action = Some(Action::Quit)
+            }
         }
     }
-
     fn history(&mut self, ui: &mut Ui, s: &Settings, action: &mut Option<Action>) {
         let mut reset_scroll = self.focus;
         let arrow = ui.input_mut(|i| {
@@ -467,12 +658,8 @@ impl Popup {
         let enter = ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Enter));
         let txt = muted(ui);
         Frame::new()
-            .fill(if ui.visuals().dark_mode {
-                C::from_rgb(35, 38, 51)
-            } else {
-                C::WHITE
-            })
-            .stroke(Stroke::new(1.0_f32, accent(ui).gamma_multiply(0.35)))
+            .fill(inset(ui))
+            .stroke(Stroke::new(1_f32, accent(ui).gamma_multiply(0.75)))
             .corner_radius(10.)
             .inner_margin(Margin::symmetric(10, 9))
             .show(ui, |ui| {
@@ -483,9 +670,19 @@ impl Popup {
                             .id_salt("query")
                             .font(FontId::proportional(15.))
                             .frame(false)
-                            .desired_width(ui.available_width() - 2.)
+                            .desired_width(ui.available_width() - 44.)
                             .hint_text("Rechercher dans les copies…"),
                     );
+                    keycap(ui, &format!("{} F", icon::COMMAND));
+                    if ui.input_mut(|i| i.consume_key(Modifiers::COMMAND, Key::F))
+                        && let Some(mut state) = TextEdit::load_state(ui.ctx(), edit.id)
+                    {
+                        state.cursor.set_char_range(Some(text::CCursorRange::two(
+                            text::CCursor::new(0),
+                            text::CCursor::new(self.query.chars().count()),
+                        )));
+                        state.store(ui.ctx(), edit.id);
+                    }
                     if self.focus || !edit.has_focus() {
                         edit.request_focus();
                         self.focus = false;
@@ -496,34 +693,15 @@ impl Popup {
                     }
                 });
             });
-        ui.horizontal(|ui| {
-            ui.spacing_mut().item_spacing.x = 3.;
-            for (i, label) in ["Tout", "Textes", "Images", "Épinglés", "Secrets"]
-                .iter()
-                .enumerate()
-            {
-                if i == 4 && !s.show_masked {
-                    continue;
-                }
-                let chosen = self.category == i;
-                let b = Button::new(
-                    Text::new(*label)
-                        .color(if chosen { C::WHITE } else { txt })
-                        .size(13.),
-                )
-                .corner_radius(8.)
-                .fill(if chosen { VIOLET } else { C::TRANSPARENT })
-                .stroke(Stroke::NONE);
-                if ui
-                    .add_sized([if i == 0 { 52. } else { 72. }, 27.], b)
-                    .clicked()
-                {
-                    self.category = i;
-                    reset_scroll = true;
-                    self.selected = 0;
-                }
-            }
-        });
+        let labels = ["Tout", "Textes", "Images", "Épinglés", "Secrets"];
+        if tabs(
+            ui,
+            &labels[..if s.show_masked { 5 } else { 4 }],
+            &mut self.category,
+        ) {
+            reset_scroll = true;
+            self.selected = 0;
+        }
         if self.category == 4 && !s.show_masked {
             self.category = 0;
         }
@@ -617,10 +795,9 @@ impl Popup {
                 .size(12.),
             );
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                ui.label(
-                    Text::new(format!(
-                        "{}  Naviguer      {}  {}      Échap  Fermer",
-                        icon::ARROWS_DOWN_UP,
+                for (key, label) in [
+                    ("esc", "Fermer"),
+                    (
                         icon::ARROW_ELBOW_DOWN_LEFT,
                         if cfg!(target_os = "macos")
                             && s.direct_paste
@@ -630,11 +807,13 @@ impl Popup {
                             "Coller"
                         } else {
                             "Copier"
-                        }
-                    ))
-                    .size(12.)
-                    .color(txt),
-                );
+                        },
+                    ),
+                    (icon::ARROWS_DOWN_UP, "Naviguer"),
+                ] {
+                    ui.label(Text::new(label).size(11.5).color(txt));
+                    keycap(ui, key);
+                }
             });
         });
     }
@@ -666,12 +845,6 @@ impl Popup {
         });
         let p = ui.painter();
         let dark = ui.visuals().dark_mode;
-        let card = if dark {
-            C::from_rgb(31, 34, 45)
-        } else {
-            C::WHITE
-        };
-        p.rect_filled(r, 10., card);
         if self.selected == i || hovered {
             p.rect_filled(
                 r,
@@ -747,7 +920,7 @@ impl Popup {
         let mut job = text::LayoutJob::simple_singleline(
             e.secret
                 .as_ref()
-                .map(|kind| format!("***   {kind}"))
+                .map(|kind| format!("••••••••   {kind}"))
                 .unwrap_or_else(|| e.title.clone()),
             FontId::proportional(14.5),
             ui.visuals().text_color(),
@@ -819,7 +992,7 @@ impl Popup {
             ),
             (1, icon::TRASH, "Supprimer"),
         ] {
-            if !hovered && !(e.pinned && j == 0) {
+            if !hovered && self.selected != i && !(e.pinned && j == 0) {
                 continue;
             }
             let c = r.right_center() - vec2(controls - 15. - j as f32 * 28., 0.);
@@ -879,7 +1052,7 @@ mod tests {
     ) -> Option<Action> {
         let mut action = None;
         let input = RawInput {
-            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(442., 548.))),
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(442., 632.))),
             events,
             ..Default::default()
         };
@@ -1020,7 +1193,7 @@ mod tests {
         popup.rows(h.list()?);
         popup.reset();
         frame(&ctx, &mut popup, &mut s, vec![]);
-        click(&ctx, &mut popup, &mut s, pos2(180., 118.));
+        click(&ctx, &mut popup, &mut s, pos2(220., 118.));
         frame(&ctx, &mut popup, &mut s, vec![]);
         frame(&ctx, &mut popup, &mut s, vec![Event::Text("640".into())]);
         frame(&ctx, &mut popup, &mut s, vec![]);
@@ -1033,7 +1206,9 @@ mod tests {
         assert_eq!(image.size, [640, 420]);
         popup.receive_preview(&ctx, id, Some(image));
         assert!(popup.preview.as_ref().unwrap().texture.is_some());
-        assert!(frame(&ctx, &mut popup, &mut s, vec![key(Key::Enter)]).is_none());
+        assert!(
+            matches!(frame(&ctx,&mut popup,&mut s,vec![key(Key::Enter)]),Some(Action::Send(Command::Copy(clicked))) if clicked==id)
+        );
         assert!(frame(&ctx, &mut popup, &mut s, vec![key(Key::Escape)]).is_none());
         assert!(popup.preview.is_none());
         assert_eq!(popup.category, 2);
@@ -1087,7 +1262,7 @@ mod tests {
         popup.rows(h.list()?);
         popup.reset();
         frame(&ctx, &mut popup, &mut s, vec![]);
-        click(&ctx, &mut popup, &mut s, pos2(180., 118.));
+        click(&ctx, &mut popup, &mut s, pos2(220., 118.));
         assert_eq!(popup.category, 2);
         frame(&ctx, &mut popup, &mut s, vec![]);
         let Some(Action::Send(Command::Restore(id))) =

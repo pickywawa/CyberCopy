@@ -26,7 +26,7 @@ impl Renderer {
     pub fn new(el: &ActiveEventLoop) -> Result<Self> {
         let attrs = Window::default_attributes()
             .with_title("CyberCopy")
-            .with_inner_size(LogicalSize::new(442., 548.))
+            .with_inner_size(LogicalSize::new(442., 632.))
             .with_visible(false)
             .with_active(false)
             .with_resizable(false)

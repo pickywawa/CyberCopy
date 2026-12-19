@@ -44,6 +44,7 @@ enum Event {
     Repaint(Instant),
     Rows(Vec<Arc<Entry>>),
     Preview(i64, Option<egui::ColorImage>),
+    ImageAction(i64, &'static str),
     Warning(String),
     Restored(Option<platform::Receipt>),
     MemoryOnly,
@@ -481,6 +482,7 @@ impl ApplicationHandler<Event> for CyberCopy {
                 let ctx = &self.renderer.as_ref().unwrap().gui.egui_ctx;
                 self.popup.receive_preview(ctx, id, image);
             }
+            Event::ImageAction(id, msg) => self.popup.image_status(id, msg),
             Event::Warning(msg) => self.popup.warning = Some(msg),
             Event::MemoryOnly => self.popup.memory = true,
             Event::Rows(rows) => {

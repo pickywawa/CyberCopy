@@ -18,6 +18,8 @@ pub enum Command {
     Configure(Settings),
     Authorized(u64, crate::auth::Grant),
     Restore(i64),
+    Copy(i64),
+    Save(i64),
     Preview(i64),
     Pin(i64),
     Remove(Option<i64>),
@@ -177,6 +179,28 @@ fn run(
                 let image = clip.and_then(preview_image).ok();
                 send(Event::Preview(id, image));
             }
+            Ok(Command::Copy(id)) => {
+                let result = db.get(id).and_then(|clip| board.restore(clip));
+                send(Event::ImageAction(
+                    id,
+                    if result.is_ok() {
+                        "Image copiée"
+                    } else {
+                        "Copie impossible"
+                    },
+                ));
+            }
+            Ok(Command::Save(id)) => {
+                let result = db.get(id).and_then(save_image);
+                send(Event::ImageAction(
+                    id,
+                    if result.is_ok() {
+                        "PNG dans Téléchargements"
+                    } else {
+                        "Enregistrement impossible"
+                    },
+                ));
+            }
             Ok(Command::Restore(id)) => {
                 let result = db.get(id).and_then(|clip| board.restore(clip));
                 send(Event::Restored(result.ok()));
@@ -282,4 +306,29 @@ pub fn demo_image() -> Result<Clip> {
         image::Rgba(color)
     });
     Ok(Clip::Image(png(&img.into())?))
+}
+
+fn save_image(clip: Clip) -> Result<()> {
+    use std::io::Write;
+    let Clip::Image(bytes) = clip else {
+        anyhow::bail!("PNG attendu")
+    };
+    let dir = dirs::download_dir().ok_or_else(|| anyhow::anyhow!("Téléchargements introuvable"))?;
+    let stamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)?
+        .as_millis();
+    let path = dir.join(format!("CyberCopy-{stamp}.png"));
+    let mut opts = std::fs::OpenOptions::new();
+    opts.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        opts.mode(0o600);
+    }
+    let mut file = opts.open(&path)?;
+    if let Err(err) = file.write_all(&bytes) {
+        let _ = std::fs::remove_file(path);
+        return Err(err.into());
+    }
+    Ok(())
 }
