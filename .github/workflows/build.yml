@@ -73,7 +73,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y libxkbcommon-dev libdbus-1-dev libwayland-dev libx11-dev \
             libxcb1-dev libxcb-randr0-dev libxcb-shm0-dev libpipewire-0.3-dev libgbm-dev \
-            libegl-dev libclang-dev libfuse2t64 file desktop-file-utils xvfb dbus-x11
+            libegl-dev libclang-dev libxkbcommon-x11-0 libfuse2t64 file desktop-file-utils xvfb dbus-x11
       - run: rustup update stable && rustup default stable
       - uses: Swatinem/rust-cache@v2
       - run: cargo clippy --locked --release --all-targets -- -D warnings
