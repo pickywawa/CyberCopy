@@ -1,6 +1,6 @@
 [package]
 name = "cybercopy"
-version = "0.4.0"
+version = "0.5.0"
 edition = "2024"
 rust-version = "1.92"
 description = "Historique local du presse-papiers"
@@ -70,6 +70,38 @@ windows = { version = "0.61", features = ["Foundation", "Security_Credentials_UI
 [target.'cfg(target_os = "linux")'.dependencies]
 keyring = { version = "3", features = ["sync-secret-service", "crypto-rust"] }
 x11rb = "0.13"
+
+# Windows (.msi, .exe) and Linux (.deb, AppImage) packages: `cargo packager --release`.
+# macOS keeps scripts/package-macos.sh for the agent bundle and notarization.
+[package.metadata.packager]
+product-name = "CyberCopy"
+identifier = "app.cybercopy.desktop"
+publisher = "CyberCopy"
+authors = ["CyberCopy contributors"]
+description = "Historique chiffré du presse-papiers et capture d’écran"
+homepage = "https://github.com/pickywawa/CyberCopy"
+category = "Utility"
+out-dir = "dist/packages"
+before-packaging-command = "cargo run --release --locked --example icon && cargo build --release --locked --bin cybercopy"
+binaries = [{ path = "cybercopy", main = true }]
+icons = [
+  "target/CyberCopy.iconset/icon_32x32.png",
+  "target/CyberCopy.iconset/icon_128x128.png",
+  "target/CyberCopy.iconset/icon_256x256.png",
+  "target/CyberCopy.iconset/icon_512x512.png",
+]
+
+[package.metadata.packager.deb]
+depends = [
+  "libegl1",
+  "libgbm1",
+  "libdbus-1-3",
+  "libxcb1",
+  "libxkbcommon-x11-0",
+  "libpipewire-0.3-0t64 | libpipewire-0.3-0",
+  "polkitd | policykit-1",
+]
+files = { "packaging/linux/app.cybercopy.reveal.policy" = "usr/share/polkit-1/actions/app.cybercopy.reveal.policy" }
 
 [profile.release]
 strip = true

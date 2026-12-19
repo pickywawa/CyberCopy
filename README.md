@@ -1,21 +1,21 @@
 # CyberCopy
 
-[![Build macOS](https://github.com/pickywawa/CyberCopy/actions/workflows/build.yml/badge.svg)](https://github.com/pickywawa/CyberCopy/actions/workflows/build.yml)
+[![Build](https://github.com/pickywawa/CyberCopy/actions/workflows/build.yml/badge.svg)](https://github.com/pickywawa/CyberCopy/actions/workflows/build.yml)
 
-CyberCopy réunit un historique chiffré du presse-papiers, un éditeur de captures, un enregistreur GIF et MP4 et la reconnaissance de texte. Écrit en Rust pour macOS 13 et ultérieur. Les adaptateurs Windows et Linux sont expérimentaux.
+CyberCopy réunit un historique chiffré du presse-papiers, un éditeur de captures, un enregistreur GIF et MP4 et la reconnaissance de texte. Écrit en Rust pour macOS 13 et ultérieur, Windows 10 et 11, et Linux (X11, Wayland avec limites).
 
-**[Télécharger la version Mac universelle](https://github.com/pickywawa/CyberCopy/releases/latest)** · Intel et Apple Silicon
+**[Télécharger CyberCopy](https://github.com/pickywawa/CyberCopy/releases/latest)** · DMG universel pour Mac, installeur `.exe` ou `.msi` pour Windows, `.deb` ou AppImage pour Linux
 
-Ouvrir le DMG, glisser CyberCopy dans Applications puis lancer l’app. Son icône apparaît dans la barre des menus.
+Sur Mac, ouvrir le DMG, glisser CyberCopy dans Applications puis lancer l’app : son icône apparaît dans la barre des menus. Sous Windows et Linux, l’icône s’installe dans la zone de notification. Un clic gauche ouvre l’historique, un clic droit le menu **Presse-papiers** avec les dix derniers textes, la capture d’écran et **Quitter**.
 
-| Raccourci | Action |
-| --- | --- |
-| Ctrl + Maj + Cmd + V | Ouvrir les copies récentes |
-| Ctrl + Maj + Cmd + S | Cadrer une capture ou arrêter un enregistrement |
-| Entrée | Coller une entrée, valider une capture ou copier tout le texte reconnu |
-| Cmd + F | Sélectionner la recherche dans l’historique |
-| Cmd + C | Copier une sélection de texte OCR |
-| Échap | Revenir ou annuler |
+| Mac | Windows et Linux | Action |
+| --- | --- | --- |
+| Ctrl + Maj + Cmd + V | Ctrl + Alt + Maj + V | Ouvrir les copies récentes |
+| Ctrl + Maj + Cmd + S | Ctrl + Alt + Maj + S | Cadrer une capture ou arrêter un enregistrement |
+| Entrée | Entrée | Copier une entrée, valider une capture ou copier tout le texte reconnu |
+| Cmd + F | Ctrl + F | Sélectionner la recherche dans l’historique |
+| Cmd + C | Ctrl + C | Copier une sélection de texte OCR |
+| Échap | Échap | Revenir ou annuler |
 
 <p align="center">
   <img src="docs/historique.png" alt="Historique en mode nuit avec des données de démonstration" width="31%">
@@ -123,11 +123,20 @@ Les autres couleurs de l’interface sont dérivées de ces trois valeurs. Les t
 - Les copies temporaires, générées automatiquement ou signalées comme références de fichiers sont toujours ignorées. Les images marquées confidentielles sont ignorées également.
 - Le compteur de changements macOS est vérifié toutes les 180 ms environ. Une copie remplacée rapidement ou pendant un traitement d’image peut être manquée. Coller sans changer le contenu ne crée aucune entrée.
 - Texte brut jusqu’à 1 Mio, images PNG, JPEG ou TIFF jusqu’à 32 Mio et 24 mégapixels, enregistrées en PNG. Si une copie propose une image et du texte, l’image est prioritaire lorsque sa capture est activée. La recherche ignore la casse et les accents, sans reconnaissance du texte dans les images.
-- Les adaptateurs Windows et Linux utilisent `arboard` et un historique en mémoire uniquement. La classification locale y est disponible. Les entrées protégées y restent verrouillées. La capture d’écran, l’authentification, la provenance, les exclusions, le collage direct, le démarrage automatique, le stockage chiffré natif et la validation sur ces systèmes restent à faire. La capture globale et le raccourci ne sont pas garantis sous Wayland.
+- Voir [Windows et Linux](#windows-et-linux) pour l’emplacement des données et les limites propres à ces systèmes.
+
+## Windows et Linux
+
+- **Historique chiffré** : la même base SQLCipher, dans `%LOCALAPPDATA%\CyberCopy` sous Windows et `~/.local/share/CyberCopy` sous Linux. La clé est rangée dans le Gestionnaire d’identifiants de Windows ou dans le Secret Service (GNOME Keyring, KWallet). Sans coffre disponible, l’historique reste en mémoire et un avertissement s’affiche.
+- **Copies protégées** : Windows Hello (code PIN, visage ou empreinte) autorise l’affichage ou la copie d’un secret. Sous Linux, polkit demande le mot de passe de session ; la règle `app.cybercopy.reveal` est installée par le paquet `.deb`. Avec l’AppImage, les secrets restent verrouillés. Un secret replacé dans le presse-papiers est exclu de l’historique de Windows, de sa synchronisation et des gestionnaires de presse-papiers Linux qui respectent cette indication.
+- **Capture d’écran** : Image, GIF et Vidéo sur les deux systèmes, Texte (OCR) sous Windows avec les langues installées. La barre d’enregistrement n’apparaît pas dans la vidéo sous Windows ; sous Linux, éviter de la placer dans le cadre. Le pointeur n’est pas enregistré hors Mac.
+- **Lancement à l’ouverture de session** : clé `Run` de l’utilisateur sous Windows, fichier `~/.config/autostart/CyberCopy.desktop` sous Linux.
+- **Wayland** : la surveillance du presse-papiers demande un compositeur qui expose `wlr-data-control` ou `ext-data-control` (KDE Plasma, Sway, Hyprland). GNOME n’en propose pas : utiliser une session X11. Le raccourci global n’est pas garanti ; associer `cybercopy --show` à un raccourci du bureau. La capture passe par le portail du bureau, qui peut demander une confirmation. Sous GNOME, l’icône demande l’extension AppIndicator ; sans elle, CyberCopy l’indique et reste accessible au clavier.
+- **Non disponibles hors Mac** : le collage direct, la provenance des copies et les applications exclues.
 
 ## Construire et vérifier
 
-Utiliser Rust stable récent et les outils de développement Xcode sur macOS. Quitter une instance ouverte avant de tester le raccourci ou de remplacer le paquet.
+Utiliser Rust stable récent et les outils de développement Xcode sur macOS. Sous Linux, installer d’abord `libxkbcommon-dev libdbus-1-dev libwayland-dev libxcb1-dev libpipewire-0.3-dev libgbm-dev libegl-dev libclang-dev`. Les paquets Windows et Linux se construisent avec [cargo-packager](https://github.com/crabnebula-dev/cargo-packager) : `cargo packager --release` produit dans `dist/packages/` un `.exe` et un `.msi`, ou un `.deb` et une AppImage. Quitter une instance ouverte avant de tester le raccourci ou de remplacer le paquet.
 
 ```sh
 ./scripts/package-macos.sh
@@ -146,9 +155,11 @@ cargo clippy --locked --release --all-targets -- -D warnings
 cargo fmt --check
 ```
 
-## Publication macOS
+## Publication
 
-GitHub Actions compile les deux architectures, exécute les tests et Clippy, puis produit une archive de développement. La signature de distribution reste locale. Le script de notarisation attend un répertoire privé `CERT_DIR` avec `developer-id.p12`, `p12.pass` et le certificat intermédiaire `g2.pem`, ainsi que les variables `SIGNING_IDENTITY`, `APPLE_API_KEY` (chemin du fichier AuthKey) et `APPLE_API_ISSUER`. Les clés ne sont pas incluses dans le dépôt. Le script signe l’app, la place dans un DMG avec un lien vers Applications, puis signe, notarise et agrafe le DMG publié dans Releases.
+GitHub Actions compile et teste sur macOS, Windows et Linux, lance l’app Linux en mode démo sous X11, puis produit un DMG de développement, les installeurs Windows et les paquets Linux. Pousser une étiquette `v*` crée en plus un brouillon de release avec ces fichiers, `SHA256SUMS` et les notes de `.github/release-notes/<étiquette>.md`. Les paquets Windows ne sont pas signés : SmartScreen peut afficher un avertissement.
+
+Sur Mac, le DMG produit par la CI n’a qu’une signature ad hoc. La signature de distribution reste locale. Le script de notarisation attend un répertoire privé `CERT_DIR` avec `developer-id.p12`, `p12.pass` et le certificat intermédiaire `g2.pem`, ainsi que les variables `SIGNING_IDENTITY`, `APPLE_API_KEY` (chemin du fichier AuthKey) et `APPLE_API_ISSUER`. Les clés ne sont pas incluses dans le dépôt. Le script signe l’app, la place dans un DMG avec un lien vers Applications, puis signe, notarise et agrafe le DMG publié dans Releases.
 
 ```sh
 rustup target add aarch64-apple-darwin x86_64-apple-darwin
@@ -165,7 +176,7 @@ source ~/.config/cybercopy/env   # exporte CERT_DIR, SIGNING_IDENTITY, APPLE_API
 | `src/render.rs`, `src/ui.rs` | Fenêtre winit, rendu egui, accueil, recherche et réglages |
 | `src/privacy.rs`, `src/ui_privacy.rs` | Détection locale, provenance, exclusions et affichage temporaire |
 | `src/auth.rs` | Authentification système par entrée et par opération |
-| `src/screen/mod.rs`, `src/screen/native.rs` | Sessions de capture, fenêtre et flux ScreenCaptureKit |
+| `src/screen/mod.rs`, `src/screen/native.rs` | Sessions de capture, fenêtre et flux ScreenCaptureKit (Mac) |
 | `src/screen/editor.rs`, `src/screen/ink.rs` | Sélection, loupe et rendu des annotations |
 | `src/screen/record.rs`, `src/screen/video.rs` | Encodage GIF et MP4 |
 | `src/preview.rs` | Aperçu des images, zoom et déplacement |
@@ -174,7 +185,9 @@ source ~/.config/cybercopy/env   # exporte CERT_DIR, SIGNING_IDENTITY, APPLE_API
 | `src/platform/macos.rs` | AppKit, Trousseau, placement et ouverture à la connexion |
 | `src/platform/paste.rs` | Collage ciblé sur macOS et contrôle de l’autorisation |
 | `src/icon.rs` | Icône de la barre système |
-| `src/platform/desktop.rs` | Première intégration Windows et Linux |
+| `src/platform/desktop.rs` | Windows et Linux : presse-papiers, coffre de clés, connexion et placement |
+| `src/screen/native_desktop.rs`, `src/screen/video_desktop.rs` | Capture xcap et MP4 OpenH264 hors Mac |
+| `src/menu.rs` | Menu du clic droit de l’icône |
 | `packaging/`, `scripts/`, `examples/icon.rs` | Paquet macOS, icône et signature locale |
 
 L’[étude de faisabilité](FAISABILITE.md) décrit également les fonctionnalités envisagées pour la suite.

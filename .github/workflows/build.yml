@@ -1,26 +1,125 @@
-name: Build macOS
+name: Build
 on:
   push:
+    branches: ["**"]
+    tags: ["v*"]
   pull_request:
   workflow_dispatch:
 permissions:
   contents: read
+env:
+  CARGO_TERM_COLOR: always
+
 jobs:
   macos:
     runs-on: macos-15
-    timeout-minutes: 35
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
       - run: rustup update stable && rustup default stable
       - run: rustup target add aarch64-apple-darwin x86_64-apple-darwin
+      - uses: Swatinem/rust-cache@v2
       - run: cargo fmt --check
       - run: cargo clippy --locked --release --all-targets -- -D warnings
       - run: cargo test --locked --release
       - run: UNIVERSAL=1 ./scripts/package-macos.sh
-      - run: ditto -c -k --keepParent dist/CyberCopy.app CyberCopy-dev.zip
+      - name: Disk image (ad hoc signature, not notarized)
+        run: |
+          version=$(plutil -extract CFBundleShortVersionString raw dist/CyberCopy.app/Contents/Info.plist)
+          mkdir -p stage out
+          cp -R dist/CyberCopy.app stage/
+          ln -s /Applications stage/Applications
+          hdiutil create -volname CyberCopy -srcfolder stage -ov -format UDZO "out/CyberCopy-$version-macOS-universal.dmg"
       - uses: actions/upload-artifact@v4
         with:
-          name: CyberCopy-macOS-universal-dev
-          path: CyberCopy-dev.zip
+          name: CyberCopy-macOS
+          path: out/*.dmg
+
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup update stable && rustup default stable
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo clippy --locked --release --all-targets -- -D warnings
+      - run: cargo test --locked --release
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-packager
+      - run: cargo packager --release --formats nsis,wix
+      - uses: actions/upload-artifact@v4
+        with:
+          name: CyberCopy-Windows
+          path: |
+            dist/packages/*.exe
+            dist/packages/*.msi
+
+  linux:
+    # The oldest supported runner: the AppImage then runs on older distributions too.
+    runs-on: ubuntu-22.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: System libraries
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libxkbcommon-dev libdbus-1-dev libwayland-dev libx11-dev \
+            libxcb1-dev libxcb-randr0-dev libxcb-shm0-dev libpipewire-0.3-dev libgbm-dev \
+            libegl-dev libclang-dev libfuse2 file desktop-file-utils xvfb dbus-x11
+      - run: rustup update stable && rustup default stable
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo clippy --locked --release --all-targets -- -D warnings
+      - run: cargo test --locked --release
+      - name: Launch smoke test (X11, demo mode)
+        run: |
+          cargo build --locked --release
+          mkdir -p target/previews
+          dbus-run-session -- xvfb-run -s '-screen 0 1920x1080x24' timeout 60 target/release/cybercopy --demo --previews
+          test -s target/previews/history.png
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-packager
+      - run: cargo packager --release --formats deb,appimage
+        env:
+          APPIMAGE_EXTRACT_AND_RUN: "1"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: CyberCopy-Linux
+          path: |
+            dist/packages/*.deb
+            dist/packages/*.AppImage
+
+  release:
+    # A draft only: publishing stays a manual step on GitHub.
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [macos, windows, linux]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+          merge-multiple: true
+      - name: Checksums
+        working-directory: artifacts
+        run: sha256sum * > SHA256SUMS && cat SHA256SUMS
+      - name: Draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          notes=".github/release-notes/$TAG.md"
+          test -f "$notes" || { echo "Missing $notes"; exit 1; }
+          gh release create "$TAG" artifacts/* --draft --verify-tag \
+            --title "CyberCopy ${TAG#v} · macOS, Windows et Linux" --notes-file "$notes"

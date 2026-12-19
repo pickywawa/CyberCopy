@@ -1,4 +1,4 @@
-//! Generate the macOS icon set at packaging time.
+//! Generate the application icons (macOS icon set, Windows and Linux packages).
 use image::{
     Rgba, RgbaImage,
     imageops::{FilterType, resize},
@@ -7,6 +7,7 @@ fn rounded(x: f32, y: f32, w: f32, h: f32, r: f32) -> bool {
     (x.abs() - w + r).max(0.).hypot((y.abs() - h + r).max(0.)) < r
 }
 fn main() -> image::ImageResult<()> {
+    std::fs::create_dir_all("target/CyberCopy.iconset").map_err(image::ImageError::IoError)?;
     let tile = RgbaImage::from_fn(2048, 2048, |x, y| {
         let (x, y) = (x as f32 / 2. - 512., y as f32 / 2. - 512.);
         let t = (x + y + 820.) / 1640.;
