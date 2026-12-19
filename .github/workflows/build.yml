@@ -60,8 +60,9 @@ jobs:
             dist/packages/*.msi
 
   linux:
-    # The oldest supported runner: the AppImage then runs on older distributions too.
-    runs-on: ubuntu-22.04
+    # PipeWire 1.0 or newer is needed by xcap (libspa); the packages therefore need
+    # Ubuntu 24.04, Debian 13 or a distribution of the same age.
+    runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
@@ -72,7 +73,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y libxkbcommon-dev libdbus-1-dev libwayland-dev libx11-dev \
             libxcb1-dev libxcb-randr0-dev libxcb-shm0-dev libpipewire-0.3-dev libgbm-dev \
-            libegl-dev libclang-dev libfuse2 file desktop-file-utils xvfb dbus-x11
+            libegl-dev libclang-dev libfuse2t64 file desktop-file-utils xvfb dbus-x11
       - run: rustup update stable && rustup default stable
       - uses: Swatinem/rust-cache@v2
       - run: cargo clippy --locked --release --all-targets -- -D warnings
