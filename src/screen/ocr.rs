@@ -1,9 +1,18 @@
-use anyhow::{Result, anyhow, ensure};
+#![cfg_attr(target_os = "linux", allow(dead_code, unused_imports))]
+#[cfg(target_os = "macos")]
+use anyhow::anyhow;
+use anyhow::{Result, ensure};
 use egui::*;
+#[cfg(target_os = "macos")]
 use objc2::AnyThread;
+#[cfg(target_os = "macos")]
 use objc2_foundation::{NSArray, NSData, NSDictionary, NSString};
+#[cfg(target_os = "macos")]
 use objc2_vision::{VNImageRequestHandler, VNRecognizeTextRequest, VNRequest};
 use std::sync::mpsc::{self, Receiver};
+
+/// Text recognition exists on this system: Vision on macOS, Windows.Media.Ocr on Windows.
+pub const SUPPORTED: bool = cfg!(any(target_os = "macos", target_os = "windows"));
 
 /// A recognized run of text, in image coordinates from the top left (0..1).
 #[derive(Clone, Debug)]
@@ -47,6 +56,7 @@ fn prepare(image: &image::RgbaImage) -> image::RgbaImage {
     out
 }
 
+#[cfg(target_os = "macos")]
 fn recognize(image: &image::RgbaImage) -> Result<String> {
     ensure!(image.width() > 0 && image.height() > 0, "Sélection vide");
     let bytes = crate::history::png(&prepare(image).into())?;
@@ -87,6 +97,78 @@ fn recognize(image: &image::RgbaImage) -> Result<String> {
     let text = layout(pieces);
     ensure!(!text.trim().is_empty(), "Aucun texte détecté");
     Ok(text)
+}
+
+/// Windows.Media.Ocr with the languages of the user profile.
+#[cfg(target_os = "windows")]
+fn recognize(image: &image::RgbaImage) -> Result<String> {
+    use windows::{
+        Graphics::Imaging::{BitmapAlphaMode, BitmapPixelFormat, SoftwareBitmap},
+        Media::Ocr::OcrEngine,
+        Storage::Streams::DataWriter,
+        Win32::System::WinRT::{RO_INIT_MULTITHREADED, RoInitialize},
+    };
+    ensure!(image.width() > 0 && image.height() > 0, "Sélection vide");
+    unsafe {
+        let _ = RoInitialize(RO_INIT_MULTITHREADED);
+    }
+    let mut img = prepare(image);
+    let max = OcrEngine::MaxImageDimension()?.max(1);
+    if img.width().max(img.height()) > max {
+        let f = f64::from(max) / f64::from(img.width().max(img.height()));
+        let (w, h) = (
+            ((f64::from(img.width()) * f) as u32).max(1),
+            ((f64::from(img.height()) * f) as u32).max(1),
+        );
+        img = image::imageops::resize(&img, w, h, image::imageops::FilterType::Triangle);
+    }
+    let (w, h) = img.dimensions();
+    let mut bgra = img.into_raw();
+    for px in bgra.chunks_exact_mut(4) {
+        px.swap(0, 2);
+    }
+    let writer = DataWriter::new()?;
+    writer.WriteBytes(&bgra)?;
+    let bitmap = SoftwareBitmap::CreateCopyWithAlphaFromBuffer(
+        &writer.DetachBuffer()?,
+        BitmapPixelFormat::Bgra8,
+        w as i32,
+        h as i32,
+        BitmapAlphaMode::Premultiplied,
+    )?;
+    let engine = OcrEngine::TryCreateFromUserProfileLanguages()
+        .map_err(|_| anyhow::anyhow!("Aucune langue OCR installée"))?;
+    let result = engine.RecognizeAsync(&bitmap)?.get()?;
+    let (fw, fh) = (f64::from(w), f64::from(h));
+    let mut pieces = vec![];
+    for line in result.Lines()? {
+        let mut b: Option<(f64, f64, f64, f64)> = None;
+        for word in line.Words()? {
+            let r = word.BoundingRect()?;
+            let (l, t) = (f64::from(r.X), f64::from(r.Y));
+            let (rr, bb) = (l + f64::from(r.Width), t + f64::from(r.Height));
+            b = Some(b.map_or((l, t, rr, bb), |(a, c, d, e)| {
+                (a.min(l), c.min(t), d.max(rr), e.max(bb))
+            }));
+        }
+        if let Some((l, t, r, bottom)) = b {
+            pieces.push(Piece {
+                text: line.Text()?.to_string(),
+                left: l / fw,
+                right: r / fw,
+                top: t / fh,
+                bottom: bottom / fh,
+            });
+        }
+    }
+    let text = layout(pieces);
+    ensure!(!text.trim().is_empty(), "Aucun texte détecté");
+    Ok(text)
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "windows")))]
+fn recognize(_: &image::RgbaImage) -> Result<String> {
+    anyhow::bail!("Reconnaissance de texte indisponible sur ce système")
 }
 
 /// Puts pieces back in reading order: rows top to bottom, then left to right.
@@ -149,7 +231,7 @@ impl Reading {
     pub fn start(region: Rect, image: image::RgbaImage) -> Self {
         let (tx, rx) = mpsc::channel();
         std::thread::spawn(move || {
-            let result = objc2::rc::autoreleasepool(|_| recognize(&image));
+            let result = super::pool(|| recognize(&image));
             let _ = tx.send(result);
         });
         Self {
@@ -233,6 +315,7 @@ impl Reading {
         self.copy.is_some()
     }
 }
+#[cfg(target_os = "macos")]
 pub(super) fn reads_synthetic_text() -> Result<()> {
     use super::ink::*;
     let mut img = image::RgbaImage::from_pixel(600, 150, image::Rgba([255; 4]));

@@ -80,7 +80,7 @@ impl Gif {
 
 enum Encoder {
     Gif(Box<Gif>),
-    Video(Video),
+    Video(Box<Video>),
 }
 pub fn dimensions(rect: Rect, mode: Format, screen: Display) -> [u32; 2] {
     let max = if mode == Format::Gif { 960. } else { 1920. };
@@ -105,7 +105,7 @@ pub fn record(
     let mut encoder = if gif {
         Encoder::Gif(Box::new(Gif::new(dims)?))
     } else {
-        Encoder::Video(Video::new(dims)?)
+        Encoder::Video(Box::new(Video::new(dims)?))
     };
     if stop.try_recv().is_ok() {
         return Ok(None);
@@ -135,7 +135,7 @@ pub fn record(
         }
         let mut frame = if let Some(source) = &stream {
             if source.interrupted.try_recv().is_ok() {
-                ensure!(first.is_some(), "Enregistrement interrompu par macOS.");
+                ensure!(first.is_some(), "Enregistrement interrompu par le système.");
                 break;
             }
             match source.rx.recv_timeout(Duration::from_millis(40)) {
@@ -166,7 +166,7 @@ pub fn record(
                 g.encoder.get_ref().len()
             }
             Encoder::Video(v) => {
-                objc2::rc::autoreleasepool(|_| v.push(&frame, timestamp))?;
+                super::pool(|| v.push(&frame, timestamp))?;
                 v.bytes() as usize
             }
         };

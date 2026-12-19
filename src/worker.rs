@@ -13,7 +13,6 @@ use std::{
 use winit::event_loop::EventLoopProxy;
 
 pub enum Command {
-    #[cfg(target_os = "macos")]
     Captured(Clip),
     Configure(Settings),
     Authorized(u64, crate::auth::Grant),
@@ -113,7 +112,6 @@ fn run(
                 db.remove(id)?;
                 changed = true;
             }
-            #[cfg(target_os = "macos")]
             Ok(Command::Captured(clip)) => {
                 let warning = if board.publish(&clip).is_err() {
                     Some("Impossible d’écrire dans le presse-papiers.".to_string())
@@ -152,25 +150,17 @@ fn run(
             }
             Ok(Command::Preview(id)) => {
                 let clip = db.get(id);
-                #[cfg(target_os = "macos")]
                 if let Ok(Clip::Motion { format, bytes, .. }) = clip {
                     let proxy = proxy.clone();
                     std::thread::spawn(move || {
-                        let play = || -> Result<()> {
+                        let open = || -> Result<()> {
                             let file = crate::screen::export(format, &bytes)?;
                             drop(bytes);
-                            let status = std::process::Command::new("/usr/bin/qlmanage")
-                                .arg("-p")
-                                .arg(file.path())
-                                .stdout(std::process::Stdio::null())
-                                .stderr(std::process::Stdio::null())
-                                .status()?;
-                            anyhow::ensure!(status.success(), "Lecteur indisponible");
-                            Ok(())
+                            play(file)
                         };
-                        if play().is_err() {
+                        if open().is_err() {
                             let _ = proxy.send_event(Event::Warning(
-                                "Lecture impossible avec Coup d’œil.".into(),
+                                "Lecture impossible avec le lecteur du système.".into(),
                             ));
                         }
                     });
@@ -218,7 +208,6 @@ fn run(
             _ => {}
         }
         if cleanup.elapsed() >= Duration::from_secs(60) {
-            #[cfg(target_os = "macos")]
             board.expire_export();
             changed |= db.prune(&s)? > 0;
             cleanup = Instant::now();
@@ -228,6 +217,39 @@ fn run(
             send(Event::Rows(entries.clone()));
         }
     }
+    Ok(())
+}
+
+/// Quick Look on macOS. Elsewhere the default player opens a temporary copy,
+/// removed a few minutes later.
+fn play(file: tempfile::NamedTempFile) -> Result<()> {
+    use std::process::{Command, Stdio};
+    #[cfg(target_os = "macos")]
+    let mut cmd = {
+        let mut c = Command::new("/usr/bin/qlmanage");
+        c.arg("-p").arg(file.path());
+        c
+    };
+    #[cfg(target_os = "windows")]
+    let mut cmd = {
+        let mut c = Command::new("explorer.exe");
+        c.arg(file.path());
+        c
+    };
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+    let mut cmd = {
+        let mut c = Command::new("xdg-open");
+        c.arg(file.path());
+        c
+    };
+    let status = cmd.stdout(Stdio::null()).stderr(Stdio::null()).status()?;
+    // explorer.exe returns 1 even when it opened the file.
+    anyhow::ensure!(status.success() || cfg!(windows), "Lecteur indisponible");
+    if !cfg!(target_os = "macos") {
+        // The player reads the file after the launcher returns.
+        std::thread::sleep(Duration::from_secs(300));
+    }
+    drop(file);
     Ok(())
 }
 

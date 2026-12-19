@@ -1,5 +1,13 @@
+#[cfg(target_os = "macos")]
+mod native;
+#[cfg(not(target_os = "macos"))]
+#[path = "native_desktop.rs"]
 mod native;
 mod ocr;
+#[cfg(target_os = "macos")]
+mod video;
+#[cfg(not(target_os = "macos"))]
+#[path = "video_desktop.rs"]
 mod video;
 use crate::history::Format;
 use anyhow::Result;
@@ -19,6 +27,14 @@ pub fn export(format: Format, bytes: &[u8]) -> Result<tempfile::NamedTempFile> {
     file.flush()?;
     Ok(file)
 }
+/// Runs `job` in an autorelease pool where the system needs one.
+pub(crate) fn pool<T>(job: impl FnOnce() -> T) -> T {
+    #[cfg(target_os = "macos")]
+    return objc2::rc::autoreleasepool(|_| job());
+    #[cfg(not(target_os = "macos"))]
+    job()
+}
+
 mod editor;
 mod ink;
 mod record;
@@ -61,12 +77,25 @@ pub enum Message {
     Produced(Result<Option<Clip>>),
     Published(Option<String>),
 }
+/// Ctrl + Shift + Cmd + S on macOS, Ctrl + Alt + Shift + S elsewhere.
 pub fn shortcut() -> global_hotkey::hotkey::HotKey {
     use global_hotkey::hotkey::*;
+    let third = if cfg!(target_os = "macos") {
+        Modifiers::SUPER
+    } else {
+        Modifiers::ALT
+    };
     HotKey::new(
-        Some(Modifiers::CONTROL | Modifiers::SHIFT | Modifiers::SUPER),
+        Some(Modifiers::CONTROL | Modifiers::SHIFT | third),
         Code::KeyS,
     )
+}
+pub fn shortcut_keys() -> [&'static str; 4] {
+    if cfg!(target_os = "macos") {
+        ["Ctrl", "Maj", "Cmd", "S"]
+    } else {
+        ["Ctrl", "Alt", "Maj", "S"]
+    }
 }
 impl Session {
     pub fn busy(&self) -> bool {
@@ -219,13 +248,9 @@ impl CyberCopy {
                 let others: Vec<_> = displays
                     .into_iter()
                     .filter(|d| *d != display && !demo)
-                    .map(|d| {
-                        scope.spawn(move || {
-                            objc2::rc::autoreleasepool(|_| freeze(d, false)).map(|f| (d, f))
-                        })
-                    })
+                    .map(|d| scope.spawn(move || pool(|| freeze(d, false)).map(|f| (d, f))))
                     .collect();
-                let shot = objc2::rc::autoreleasepool(|_| freeze(display, demo));
+                let shot = pool(|| freeze(display, demo));
                 let others = others
                     .into_iter()
                     .filter_map(|h| h.join().ok()?.ok())
@@ -395,7 +420,7 @@ impl CyberCopy {
             Box::new(move || record::record(display, rect, marks, mode, rx, demo, limit))
         };
         std::thread::spawn(move || {
-            let result = objc2::rc::autoreleasepool(|_| job());
+            let result = pool(job);
             let _ = proxy.send_event(Event::Screen(Message::Produced(result)));
         });
     }
@@ -453,6 +478,7 @@ pub fn previews(r: &mut crate::Renderer) -> Result<()> {
     );
     Ok(())
 }
+#[cfg(target_os = "macos")]
 pub use native::verify;
 
 #[cfg(test)]
@@ -495,10 +521,8 @@ mod tests {
                 std::thread::sleep(Duration::from_millis(650));
                 let _ = tx.send(true);
             });
-            let clip = objc2::rc::autoreleasepool(|_| {
-                record::record(d, r, vec![], mode, rx, true, MAX_RECORDING)
-            })?
-            .unwrap();
+            let clip =
+                pool(|| record::record(d, r, vec![], mode, rx, true, MAX_RECORDING))?.unwrap();
             timer.join().unwrap();
             b.publish(&clip)?;
             assert!(b.poll(&s)?.is_none());

@@ -7,7 +7,6 @@ mod platform;
 mod preview;
 mod privacy;
 mod render;
-#[cfg(target_os = "macos")]
 mod screen;
 mod theme;
 mod ui;
@@ -40,7 +39,6 @@ use winit::{
 use worker::Command;
 
 enum Event {
-    #[cfg(target_os = "macos")]
     Screen(screen::Message),
     #[cfg(target_os = "macos")]
     Verified(Result<()>),
@@ -59,7 +57,7 @@ enum Event {
 }
 
 /// Screen capture is available on this system.
-pub const CAPTURE: bool = cfg!(target_os = "macos");
+pub const CAPTURE: bool = true;
 
 fn shortcut_label(i: usize) -> &'static str {
     if cfg!(target_os = "macos") {
@@ -123,7 +121,6 @@ struct CyberCopy {
     dir: Option<PathBuf>,
     settings: Settings,
     popup: Popup,
-    #[cfg(target_os = "macos")]
     screen: screen::Session,
     visible: bool,
     focused: bool,
@@ -138,8 +135,7 @@ struct CyberCopy {
     /// A file dialog is open: losing focus must not hide the popup.
     dialog: bool,
     /// Where the popup was before a screen capture, to reopen it there.
-    #[cfg(target_os = "macos")]
-    screen_origin: Option<(f64, f64)>,
+    screen_origin: Option<platform::Origin>,
 }
 impl CyberCopy {
     fn start(&mut self, el: &ActiveEventLoop) -> Result<()> {
@@ -169,11 +165,20 @@ impl CyberCopy {
         MenuEvent::set_event_handler(Some(Arc::new(move |e: MenuEvent| {
             let _ = p.send_event(Event::Menu(e));
         })));
-        self.tray = Some(tray_icon(&self.menu.menu)?);
+        match tray_icon(&self.menu.menu) {
+            Ok(tray) => self.tray = Some(tray),
+            // GNOME shows no tray without the AppIndicator extension: keep the shortcut.
+            Err(_) if !cfg!(target_os = "macos") => {
+                self.popup.warning = Some(format!(
+                    "Icône indisponible sur ce bureau. Ouvre l’historique avec {}.",
+                    shortcut_label(self.settings.shortcut)
+                ));
+            }
+            Err(e) => return Err(e),
+        }
         let p = self.proxy.clone();
         GlobalHotKeyEvent::set_event_handler(Some(move |e: GlobalHotKeyEvent| {
             if e.state == HotKeyState::Pressed {
-                #[cfg(target_os = "macos")]
                 if e.id == screen::shortcut().id() {
                     let _ = p.send_event(Event::Screen(screen::Message::Begin));
                     return;
@@ -183,13 +188,11 @@ impl CyberCopy {
         }));
         self.hotkeys = GlobalHotKeyManager::new().ok();
         self.bind();
-        #[cfg(target_os = "macos")]
-        if !self.popup.demo
-            && !self
-                .hotkeys
-                .as_ref()
-                .is_some_and(|mgr| mgr.register(screen::shortcut()).is_ok())
-        {
+        let capture_key = self
+            .hotkeys
+            .as_ref()
+            .is_some_and(|mgr| mgr.register(screen::shortcut()).is_ok());
+        if !self.popup.demo && !capture_key {
             self.popup.warning =
                 Some("Raccourci de capture indisponible. Utilise le bouton appareil photo.".into());
         }
@@ -246,6 +249,7 @@ impl CyberCopy {
                     .as_ref()
                     .and_then(TrayIcon::rect)
                     .filter(|_| from_tray),
+                self.screen_origin.take(),
             );
             r.window.request_redraw();
         }
@@ -408,7 +412,6 @@ impl CyberCopy {
         self.send(Command::Configure(self.settings.clone()));
     }
     fn draw(&mut self, el: &ActiveEventLoop) {
-        #[cfg(target_os = "macos")]
         if self.screen.busy() {
             self.draw_screen();
             return;
@@ -457,7 +460,6 @@ impl CyberCopy {
             self.save_settings();
         }
         match action {
-            #[cfg(target_os = "macos")]
             Some(Action::Screen) => self.screen_event(screen::Message::Begin),
             Some(Action::Hide) => self.hide(),
             Some(Action::Quit) => el.exit(),
@@ -510,11 +512,9 @@ impl ApplicationHandler<Event> for CyberCopy {
             r.window.request_redraw();
         }
         match e {
-            #[cfg(target_os = "macos")]
             WindowEvent::CloseRequested if self.screen.busy() => self.stop_screen(false),
             WindowEvent::CloseRequested => self.hide(),
             WindowEvent::Focused(focus) if self.visible => {
-                #[cfg(target_os = "macos")]
                 if self.screen.busy() {
                     if matches!(self.screen, screen::Session::Edit(..))
                         && self.focused
@@ -545,9 +545,7 @@ impl ApplicationHandler<Event> for CyberCopy {
     }
     fn user_event(&mut self, el: &ActiveEventLoop, event: Event) {
         match event {
-            #[cfg(target_os = "macos")]
             Event::Screen(msg) => self.screen_event(msg),
-            #[cfg(target_os = "macos")]
             Event::Open(_) if self.screen.busy() => self.stop_screen(true),
             Event::Open(tray) => {
                 if self.visible {
@@ -639,7 +637,6 @@ impl ApplicationHandler<Event> for CyberCopy {
                     self.tray.as_ref().and_then(TrayIcon::rect).is_some()
                 );
                 if let Err(e) = renderer.previews(&mut self.popup).and_then(|_| {
-                    #[cfg(target_os = "macos")]
                     screen::previews(renderer)?;
                     icon::artwork(2).save("target/previews/tray.png")?;
                     Ok(())
@@ -660,13 +657,7 @@ impl ApplicationHandler<Event> for CyberCopy {
                         self.open(false);
                     }
                 }
-                #[cfg(target_os = "macos")]
-                Some(menu::Choice::Capture) => {
-                    self.hide();
-                    self.screen_event(screen::Message::Begin);
-                }
-                #[cfg(not(target_os = "macos"))]
-                Some(menu::Choice::Capture) => {}
+                Some(menu::Choice::Capture) => self.screen_event(screen::Message::Begin),
                 Some(menu::Choice::Quit) => el.exit(),
                 None => {}
             },
@@ -770,7 +761,6 @@ fn main() -> Result<()> {
         settings,
         dir,
         popup,
-        #[cfg(target_os = "macos")]
         screen: Default::default(),
         visible: false,
         focused: false,
@@ -783,7 +773,6 @@ fn main() -> Result<()> {
         next_frame: None,
         failed: None,
         dialog: false,
-        #[cfg(target_os = "macos")]
         screen_origin: None,
     };
     event_loop.run_app(&mut app)?;

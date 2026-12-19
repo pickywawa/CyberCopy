@@ -1,4 +1,6 @@
-use super::settings_view::{card, divider, field, section, switch_row};
+use super::settings_view::{card, divider, switch_row};
+#[cfg(target_os = "macos")]
+use super::settings_view::{field, section};
 use super::*;
 use std::time::{Duration, Instant};
 use zeroize::Zeroizing;

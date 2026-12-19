@@ -726,10 +726,12 @@ impl Popup {
                 );
             }
         });
-        #[cfg(target_os = "macos")]
         {
-            ui.add_space(14.);
-            self.excluded_apps(ui, s);
+            #[cfg(target_os = "macos")]
+            {
+                ui.add_space(14.);
+                self.excluded_apps(ui, s);
+            }
             ui.add_space(14.);
             section(ui, "Capture d’écran");
             card(ui, |ui| {
@@ -737,7 +739,7 @@ impl Popup {
                     ui.spacing_mut().item_spacing.y = 6.;
                     ui.horizontal_wrapped(|ui| {
                         ui.spacing_mut().item_spacing.x = 4.;
-                        for k in ["Ctrl", "Maj", "Cmd", "S"] {
+                        for k in crate::screen::shortcut_keys() {
                             keycap(ui, &shortcut_keys(k)[0], true);
                         }
                         ui.label(Text::new("  Entrée pour valider · Échap pour annuler").size(12.).color(p.text3));

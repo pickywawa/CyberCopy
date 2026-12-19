@@ -39,6 +39,7 @@ pub struct Prompt {
     check: std::sync::Arc<std::sync::Mutex<Option<std::process::Child>>>,
 }
 
+#[cfg_attr(target_os = "linux", allow(dead_code))]
 fn reason(purpose: Purpose) -> &'static str {
     match purpose {
         Purpose::View => "Afficher cette copie protégée pendant 15 secondes.",

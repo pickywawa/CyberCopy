@@ -15,7 +15,6 @@ use egui_phosphor::regular as icon;
 use std::{collections::HashMap, sync::Arc};
 
 pub enum Action {
-    #[cfg(target_os = "macos")]
     Screen,
     Authenticate(i64, Purpose),
     Hide,
@@ -601,11 +600,13 @@ impl Popup {
                         if icon_button(ui, g, tip, p.muted, 16.).clicked() {
                             s.paused = !s.paused;
                         }
-                        #[cfg(target_os = "macos")]
                         if icon_button(
                             ui,
                             icon::CAMERA,
-                            "Capturer l’écran · Ctrl + Maj + Cmd + S",
+                            &format!(
+                                "Capturer l’écran · {}",
+                                crate::screen::shortcut_keys().join(" + ")
+                            ),
                             p.muted,
                             16.,
                         )
@@ -861,7 +862,12 @@ impl Popup {
                 ))
                 .layout(Layout::right_to_left(Align::Center)),
         );
-        keycap(&mut cap, &format!("{}F", icon::COMMAND), false);
+        let find = if cfg!(target_os = "macos") {
+            format!("{}F", icon::COMMAND)
+        } else {
+            "Ctrl F".to_owned()
+        };
+        keycap(&mut cap, &find, false);
         if ui.input_mut(|i| i.consume_key(Modifiers::COMMAND, Key::F))
             && let Some(mut state) = TextEdit::load_state(ui.ctx(), edit.id)
         {

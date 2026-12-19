@@ -12,7 +12,6 @@ use unicode_normalization::{UnicodeNormalization, char::is_combining_mark};
 use zeroize::Zeroizing;
 
 pub const MIB: usize = 1024 * 1024;
-#[cfg(target_os = "macos")]
 pub const MAX_RECORDING: usize = 96 * MIB;
 
 #[derive(Default, Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -112,7 +111,6 @@ pub fn normalize(s: &str) -> String {
 pub enum Clip {
     Text(String),
     Image(Vec<u8>),
-    #[cfg(target_os = "macos")]
     Motion {
         format: Format,
         bytes: Vec<u8>,
@@ -228,7 +226,6 @@ impl History {
             return Ok(());
         }
         let (title, thumb, data, format) = match capture.clip {
-            #[cfg(target_os = "macos")]
             Clip::Motion {
                 format,
                 bytes,
@@ -387,7 +384,6 @@ impl History {
             .next()?
             .ok_or_else(|| anyhow::anyhow!("Copie inaccessible"))?;
         let data: Vec<u8> = row.get(1)?;
-        #[cfg(target_os = "macos")]
         {
             let format = media_format(row.get(2)?);
             if format != Format::Png {
@@ -567,7 +563,6 @@ mod tests {
         );
         Ok(())
     }
-    #[cfg(target_os = "macos")]
     #[test]
     fn encrypted_reopen() -> Result<()> {
         let p = std::env::temp_dir().join(format!("cybercopy-test-{}.db", std::process::id()));

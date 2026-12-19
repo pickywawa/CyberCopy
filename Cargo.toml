@@ -26,6 +26,11 @@ url = "2"
 zeroize = "1"
 rusqlite = "0.37"
 rfd = "0.18"
+tiny-skia = { version = "0.12", default-features = false, features = ["std","simd"] }
+gif = {version="0.14", default-features=false, features=["std"]}
+tempfile = "3"
+ab_glyph = "0.2"
+epaint_default_fonts = "0.33.3"
 
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2 = "0.6"
@@ -35,11 +40,6 @@ objc2-core-media = {version="0.3",default-features=false,features=["std","CMTime
 objc2-core-video = {version="0.3",default-features=false,features=["std","CVBase","CVBuffer","CVImageBuffer","CVPixelBuffer","CVReturn","objc2"]}
 objc2-av-foundation = {version="0.3",default-features=false,features=["std","AVAssetWriter","AVAssetWriterInput","AVMediaFormat","AVVideoSettings","objc2-core-video","objc2-core-media","block2"]}
 dispatch2 = "0.3"
-tiny-skia = { version = "0.12", default-features = false, features = ["std","simd"] }
-gif = {version="0.14", default-features=false, features=["std"]}
-tempfile = "3"
-ab_glyph = "0.2"
-epaint_default_fonts = "0.33.3"
 
 objc2-core-foundation = { version = "0.3", default-features = false, features = ["std"] }
 block2 = "0.6"
@@ -58,14 +58,18 @@ arboard = { version = "3", features = ["wayland-data-control"] }
 rusqlite = { version = "0.37", features = ["bundled-sqlcipher-vendored-openssl"] }
 getrandom = "0.3"
 auto-launch = "0.6"
+xcap = "0.10"
+openh264 = "0.9"
+mp4 = "0.14"
 
 [target.'cfg(target_os = "windows")'.dependencies]
 keyring = { version = "3", features = ["windows-native"] }
 windows-future = "0.2"
-windows = { version = "0.61", features = ["Foundation", "Security_Credentials_UI", "Win32_Foundation", "Win32_System_WinRT", "Win32_UI_WindowsAndMessaging", "Win32_System_Threading", "Win32_System_ProcessStatus"] }
+windows = { version = "0.61", features = ["Foundation", "Security_Credentials_UI", "Win32_Foundation", "Win32_System_WinRT", "Win32_UI_WindowsAndMessaging", "Win32_System_Threading", "Win32_System_ProcessStatus", "Foundation_Collections", "Globalization", "Graphics_Imaging", "Media_Ocr", "Storage_Streams"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 keyring = { version = "3", features = ["sync-secret-service", "crypto-rust"] }
+x11rb = "0.13"
 
 [profile.release]
 strip = true

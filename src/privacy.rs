@@ -45,6 +45,7 @@ impl Source {
     }
 }
 
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 pub fn domain(raw: &str) -> Option<String> {
     if raw.len() > 8192 {
         return None;

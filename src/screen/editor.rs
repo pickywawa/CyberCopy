@@ -144,6 +144,11 @@ fn drag_rect(a: Pos2, mut b: Pos2, limit: Rect, square: bool) -> Rect {
 }
 impl Editor {
     pub fn new(shot: Frozen, mode: Format) -> Self {
+        let mode = if mode == Format::Ocr && !super::ocr::SUPPORTED {
+            Format::Png
+        } else {
+            mode
+        };
         Self {
             reading: None,
             shot,
@@ -549,6 +554,9 @@ impl Editor {
             r
         };
         for mode in [Format::Png, Format::Gif, Format::Mp4, Format::Ocr] {
+            if mode == Format::Ocr && !super::ocr::SUPPORTED {
+                continue;
+            }
             if button(
                 ui,
                 slot(52.),
@@ -597,7 +605,11 @@ impl Editor {
             ui,
             slot(31.),
             icon::ARROW_COUNTER_CLOCKWISE,
-            "Annuler le dernier tracé · Cmd + Z",
+            if cfg!(target_os = "macos") {
+                "Annuler le dernier tracé · Cmd + Z"
+            } else {
+                "Annuler le dernier tracé · Ctrl + Z"
+            },
             false,
             19.,
         ) {
@@ -877,16 +889,22 @@ mod tests {
             let p = bar.left_center() + vec2(x, 0.);
             drag(&ctx, e, p, p);
         };
+        // Without OCR the tools move one mode button (52 + 3 points) to the left.
+        let shift = if super::super::ocr::SUPPORTED {
+            0.
+        } else {
+            55.
+        };
         click(&mut edit, 144.);
         assert_eq!(edit.mode, Format::Mp4);
-        click(&mut edit, 286.);
+        click(&mut edit, 286. - shift);
         assert_eq!(edit.tool, Tool::Pen);
         drag(&ctx, &mut edit, pos2(163., 221.), pos2(300., 300.));
         assert_eq!(edit.marks.len(), 1);
         assert_eq!(edit.marks[0].tool, Tool::Pen);
-        click(&mut edit, 539.);
+        click(&mut edit, 539. - shift);
         assert!(edit.marks.is_empty());
-        click(&mut edit, 497.);
+        click(&mut edit, 497. - shift);
         assert_eq!(edit.tool, Tool::Text);
         let origin = pos2(425., 350.);
         drag(&ctx, &mut edit, origin, origin);

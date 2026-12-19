@@ -29,9 +29,6 @@ pub fn open_history(dir: &Path) -> Result<History> {
     };
     History::encrypted(&path, &key)
 }
-pub fn applications() -> Vec<(String, String)> {
-    vec![]
-}
 
 fn launcher() -> Result<auto_launch::AutoLaunch> {
     // Inside an AppImage the executable is a temporary mount: register the image itself.
@@ -67,12 +64,20 @@ pub fn relaunch() -> bool {
 }
 /// Next to the tray icon when the system reports where it is (Windows, some Linux panels),
 /// otherwise centred on the active screen.
-pub fn show(window: &Window, near: Option<tray_icon::Rect>) {
+pub type Origin = PhysicalPosition<i32>;
+
+/// Where the popup is, to reopen it there after a screen capture.
+pub fn top_left(window: &Window) -> Origin {
+    window.outer_position().unwrap_or_default()
+}
+
+pub fn show(window: &Window, near: Option<tray_icon::Rect>, at: Option<Origin>) {
     let size = window.outer_size();
     let monitor = window
         .current_monitor()
         .or_else(|| window.primary_monitor());
     let position = match (near, &monitor) {
+        _ if at.is_some() => at,
         (Some(icon), Some(m)) => {
             let (mx, my) = (m.position().x, m.position().y);
             let (mw, mh) = (m.size().width as i32, m.size().height as i32);
@@ -108,6 +113,8 @@ pub type Receipt = ();
 pub struct Board {
     device: Option<Clipboard>,
     previous: Option<[u8; 32]>,
+    /// GIF or MP4 offered as a file; kept until the next copy.
+    exported: Option<tempfile::NamedTempFile>,
 }
 impl Board {
     pub fn new(private: bool) -> Result<Self> {
@@ -118,8 +125,10 @@ impl Board {
                 Some(Clipboard::new()?)
             },
             previous: None,
+            exported: None,
         })
     }
+    pub fn expire_export(&mut self) {}
     pub fn skip(&mut self) {
         self.previous = None;
     }
@@ -149,22 +158,56 @@ impl Board {
             return Ok(None);
         };
         let old = self.previous.replace(digest);
-        Ok(old.filter(|d| *d != digest).map(|_| clip.into()))
+        let fresh = old.filter(|d| *d != digest).map(|_| clip.into());
+        if fresh.is_some() {
+            self.exported = None;
+        }
+        Ok(fresh)
     }
-    pub fn restore_secret(&mut self, _: &str) -> Result<Receipt> {
-        bail!("Authentification indisponible")
+    pub fn restore_secret(&mut self, text: &str) -> Result<Receipt> {
+        self.exported = None;
+        let pb = self
+            .device
+            .as_mut()
+            .context("Presse-papiers indisponible")?;
+        // Ask clipboard managers and Windows cloud history not to keep the secret.
+        #[cfg(target_os = "windows")]
+        {
+            use arboard::SetExtWindows;
+            pb.set()
+                .exclude_from_history()
+                .exclude_from_cloud()
+                .text(text)?;
+        }
+        #[cfg(target_os = "linux")]
+        {
+            use arboard::SetExtLinux;
+            pb.set().exclude_from_history().text(text)?;
+        }
+        #[cfg(not(any(target_os = "windows", target_os = "linux")))]
+        pb.set_text(text)?;
+        self.skip();
+        Ok(())
     }
-    pub fn restore(&mut self, c: Clip) -> Result<()> {
+    pub fn restore(&mut self, c: Clip) -> Result<Receipt> {
+        self.publish(&c)
+    }
+    pub fn publish(&mut self, c: &Clip) -> Result<Receipt> {
         if let Some(pb) = &mut self.device {
             match c {
-                Clip::Text(t) => pb.set_text(t)?,
+                Clip::Text(t) => pb.set_text(t.clone())?,
                 Clip::Image(bytes) => {
-                    let img = decode(&bytes)?.to_rgba8();
+                    let img = decode(bytes)?.to_rgba8();
                     pb.set_image(arboard::ImageData {
                         width: img.width() as usize,
                         height: img.height() as usize,
                         bytes: img.into_raw().into(),
                     })?;
+                }
+                Clip::Motion { format, bytes, .. } => {
+                    let file = crate::screen::export(*format, bytes)?;
+                    pb.set().file_list(&[file.path()])?;
+                    self.exported = Some(file);
                 }
             }
         }

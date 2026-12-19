@@ -340,6 +340,8 @@ pub fn set_login(on: bool) -> Result<()> {
     Ok(())
 }
 
+pub type Origin = (f64, f64);
+
 /// Top-left corner of the popup on screen, to put it back in the same place.
 pub fn top_left(window: &Window) -> (f64, f64) {
     let RawWindowHandle::AppKit(raw) = window.window_handle().unwrap().as_raw() else {
