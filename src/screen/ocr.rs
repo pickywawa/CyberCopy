@@ -5,35 +5,135 @@ use objc2_foundation::{NSArray, NSData, NSDictionary, NSString};
 use objc2_vision::{VNImageRequestHandler, VNRecognizeTextRequest, VNRequest};
 use std::sync::mpsc::{self, Receiver};
 
-fn recognize(bytes: &[u8]) -> Result<String> {
+/// A recognized run of text, in image coordinates from the top left (0..1).
+#[derive(Clone, Debug)]
+struct Piece {
+    text: String,
+    left: f64,
+    right: f64,
+    top: f64,
+    bottom: f64,
+}
+
+/// Gives Vision room around the text and enough pixels per glyph: small
+/// selections and non-Retina screens are enlarged.
+fn prepare(image: &image::RgbaImage) -> image::RgbaImage {
+    use image::imageops::{FilterType, overlay, resize};
+    let (w, h) = image.dimensions();
+    let longest = w.max(h).max(1);
+    let factor = if longest < 1200 {
+        (2400 / longest).clamp(1, 3)
+    } else {
+        1
+    };
+    let scaled = if factor > 1 {
+        resize(image, w * factor, h * factor, FilterType::CatmullRom)
+    } else {
+        image.clone()
+    };
+    let pad = 24;
+    let corners =
+        [(0, 0), (w - 1, 0), (0, h - 1), (w - 1, h - 1)].map(|(x, y)| *image.get_pixel(x, y));
+    let mut fill = [0u32; 4];
+    for c in corners {
+        for i in 0..4 {
+            fill[i] += u32::from(c[i]);
+        }
+    }
+    let fill = image::Rgba(fill.map(|v| (v / 4) as u8));
+    let mut out =
+        image::RgbaImage::from_pixel(scaled.width() + pad * 2, scaled.height() + pad * 2, fill);
+    overlay(&mut out, &scaled, i64::from(pad), i64::from(pad));
+    out
+}
+
+fn recognize(image: &image::RgbaImage) -> Result<String> {
+    ensure!(image.width() > 0 && image.height() > 0, "Sélection vide");
+    let bytes = crate::history::png(&prepare(image).into())?;
     let request = VNRecognizeTextRequest::new();
-    request.setRecognitionLevel(objc2_vision::VNRequestTextRecognitionLevel::Fast);
-    request.setRecognitionLanguages(&NSArray::from_retained_slice(&[
-        NSString::from_str("fr-FR"),
-        NSString::from_str("en-US"),
-    ]));
+    request.setRecognitionLevel(objc2_vision::VNRequestTextRecognitionLevel::Accurate);
+    request.setUsesLanguageCorrection(true);
+    if objc2::available!(macos = 13.0) {
+        request.setAutomaticallyDetectsLanguage(true);
+    }
+    request.setRecognitionLanguages(&NSArray::from_retained_slice(
+        &["fr-FR", "en-US", "de-DE", "es-ES", "it-IT", "pt-BR"].map(NSString::from_str),
+    ));
     let handler = VNImageRequestHandler::initWithData_options(
         VNImageRequestHandler::alloc(),
-        &NSData::with_bytes(bytes),
+        &NSData::with_bytes(&bytes),
         &NSDictionary::new(),
     );
     handler
         .performRequests_error(&NSArray::<VNRequest>::from_slice(&[&request]))
         .map_err(|_| anyhow!("Lecture impossible"))?;
-    let lines = request
+    let pieces = request
         .results()
         .ok_or_else(|| anyhow!("Aucun résultat"))?
         .iter()
         .filter_map(|line| {
-            line.topCandidates(1)
-                .iter()
-                .next()
-                .map(|t| t.string().to_string())
+            let text = line.topCandidates(1).iter().next()?.string().to_string();
+            // Vision measures from the bottom left.
+            let b = unsafe { line.boundingBox() };
+            Some(Piece {
+                text,
+                left: b.origin.x,
+                right: b.origin.x + b.size.width,
+                top: 1. - b.origin.y - b.size.height,
+                bottom: 1. - b.origin.y,
+            })
         })
-        .collect::<Vec<_>>()
-        .join("\n");
-    ensure!(!lines.trim().is_empty(), "Aucun texte détecté");
-    Ok(lines)
+        .collect();
+    let text = layout(pieces);
+    ensure!(!text.trim().is_empty(), "Aucun texte détecté");
+    Ok(text)
+}
+
+/// Puts pieces back in reading order: rows top to bottom, then left to right.
+/// Wide gaps in a row become tabs, wide gaps between rows blank lines.
+fn layout(mut pieces: Vec<Piece>) -> String {
+    pieces.retain(|p| !p.text.trim().is_empty());
+    pieces.sort_by(|a, b| (a.top + a.bottom).total_cmp(&(b.top + b.bottom)));
+    let mut rows: Vec<Vec<Piece>> = vec![];
+    for piece in pieces {
+        let center = (piece.top + piece.bottom) / 2.;
+        let row = rows.iter_mut().rev().take(2).find(|row| {
+            let top = row.iter().map(|p| p.top).fold(f64::MAX, f64::min);
+            let bottom = row.iter().map(|p| p.bottom).fold(f64::MIN, f64::max);
+            (top..bottom).contains(&center)
+        });
+        match row {
+            Some(row) => row.push(piece),
+            None => rows.push(vec![piece]),
+        }
+    }
+    let mut out = String::new();
+    let mut previous: Option<(f64, f64)> = None;
+    for mut row in rows {
+        row.sort_by(|a, b| a.left.total_cmp(&b.left));
+        let top = row.iter().map(|p| p.top).fold(f64::MAX, f64::min);
+        let bottom = row.iter().map(|p| p.bottom).fold(f64::MIN, f64::max);
+        if let Some((prev_bottom, height)) = previous {
+            out.push('\n');
+            if top - prev_bottom > height * 0.9 {
+                out.push('\n');
+            }
+        }
+        for (i, p) in row.iter().enumerate() {
+            if i > 0 {
+                let prev = &row[i - 1];
+                let glyph = (prev.right - prev.left) / prev.text.chars().count().max(1) as f64;
+                out.push(if p.left - prev.right > glyph * 3. {
+                    '\t'
+                } else {
+                    ' '
+                });
+            }
+            out.push_str(p.text.trim());
+        }
+        previous = Some((bottom, bottom - top));
+    }
+    out
 }
 
 pub struct Reading {
@@ -49,9 +149,7 @@ impl Reading {
     pub fn start(region: Rect, image: image::RgbaImage) -> Self {
         let (tx, rx) = mpsc::channel();
         std::thread::spawn(move || {
-            let result = objc2::rc::autoreleasepool(|_| {
-                crate::history::png(&image.into()).and_then(|b| recognize(&b))
-            });
+            let result = objc2::rc::autoreleasepool(|_| recognize(&image));
             let _ = tx.send(result);
         });
         Self {
@@ -151,7 +249,7 @@ pub(super) fn reads_synthetic_text() -> Result<()> {
         [600, 150],
     )
     .apply(&mut img);
-    let text = objc2::rc::autoreleasepool(|_| recognize(&crate::history::png(&img.into())?))?;
+    let text = objc2::rc::autoreleasepool(|_| recognize(&img))?;
     ensure!(text.contains("2026"), "Échec du test OCR");
     Ok(())
 }
@@ -159,6 +257,28 @@ pub(super) fn reads_synthetic_text() -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn piece(text: &str, left: f64, top: f64) -> Piece {
+        Piece {
+            text: text.into(),
+            left,
+            right: left + 0.02 * text.len() as f64,
+            top,
+            bottom: top + 0.04,
+        }
+    }
+
+    #[test]
+    fn layout_keeps_reading_order() {
+        let text = layout(vec![
+            piece("monde", 0.2, 0.101),
+            piece("Prix", 0.7, 0.3),
+            piece("Bonjour", 0.05, 0.1),
+            piece("Café", 0.05, 0.3),
+            piece("suite", 0.05, 0.15),
+        ]);
+        assert_eq!(text, "Bonjour monde\nsuite\n\nCafé\tPrix");
+    }
     #[test]
     fn copy_selection_or_all() {
         let ctx = Context::default();

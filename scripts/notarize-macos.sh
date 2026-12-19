@@ -4,7 +4,7 @@ set -euo pipefail
 umask 077
 cd "$(dirname "$0")/.."
 : "${CERT_DIR:?}" "${SIGNING_IDENTITY:?}" "${APPLE_API_ISSUER:?}" "${APPLE_API_KEY:?}"
-app=dist/release/CyberCopy.app
+app="${APP:-dist/release/CyberCopy.app}"
 version=$(plutil -extract CFBundleShortVersionString raw "$app/Contents/Info.plist")
 key_id=$(basename "$APPLE_API_KEY" .p8)
 tmp=$(mktemp -d)
@@ -23,6 +23,8 @@ security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$password
 security find-identity -v -p codesigning "$chain" | grep -F "$SIGNING_IDENTITY"
 codesign --force --keychain "$chain" --sign "$SIGNING_IDENTITY" --timestamp --options runtime "$app"
 codesign --verify --deep --strict "$app"
+# SIGN_ONLY=1: a local test build that keeps the privacy permissions.
+[[ "${SIGN_ONLY:-0}" == 1 ]] && exit 0
 # Disk image with the app and a link to Applications, signed then notarized.
 dmg="dist/release/CyberCopy-$version-macOS-universal.dmg"
 stage="$tmp/dmg"

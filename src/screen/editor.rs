@@ -19,7 +19,19 @@ const PALETTE: [C; 7] = [
 
 pub struct Frozen {
     pub image: RgbaImage,
+    /// Windows of the display, front to back, in display points.
     pub windows: Vec<Rect>,
+    pub edges: super::shapes::Edges,
+}
+impl Frozen {
+    pub fn new(image: RgbaImage, windows: Vec<Rect>) -> Self {
+        let edges = super::shapes::Edges::new(&image);
+        Self {
+            image,
+            windows,
+            edges,
+        }
+    }
 }
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Action {
@@ -47,6 +59,10 @@ pub struct Editor {
     drag: Option<Drag>,
     typing: Option<Mark>,
     text_id: Id,
+    /// Hover targets under the pointer, smallest first, and the one shown.
+    targets: (Pos2, Vec<Rect>),
+    level: usize,
+    scroll: f32,
 }
 pub(super) fn panel(p: &Painter, r: Rect) {
     p.rect_filled(r.expand(3.), 14., C::from_black_alpha(35));
@@ -75,9 +91,23 @@ fn button(ui: &mut Ui, r: Rect, label: &str, tip: &str, active: bool, sz: f32) -
     res.clicked()
 }
 fn nearest(windows: &[Rect], p: Pos2) -> Option<Rect> {
-    windows.iter().copied().find(|r| r.expand(6.).contains(p))
+    windows.iter().copied().find(|r| r.contains(p))
 }
-fn snap(windows: &[Rect], p: Pos2) -> Pos2 {
+/// Pulls `p` onto window edges and shape edges closer than six points.
+fn snap(shot: &Frozen, area: Rect, p: Pos2) -> Pos2 {
+    let mut best = snap_windows(&shot.windows, p);
+    let scale = shot.image.width() as f32 / area.width().max(1.);
+    let lines = shot.edges.snap(p, scale, 6.);
+    for i in 0..2 {
+        if let Some(v) = lines[i]
+            && (best[i] == p[i] || (v - p[i]).abs() < (best[i] - p[i]).abs())
+        {
+            best[i] = v;
+        }
+    }
+    best
+}
+fn snap_windows(windows: &[Rect], p: Pos2) -> Pos2 {
     let mut best = p;
     let mut dist = vec2(6., 6.);
     for r in windows.iter().filter(|r| r.expand(6.).contains(p)) {
@@ -129,7 +159,36 @@ impl Editor {
             drag: None,
             typing: None,
             text_id: Id::NULL,
+            targets: (pos2(f32::NAN, f32::NAN), vec![]),
+            level: 0,
+            scroll: 0.,
         }
+    }
+    /// Shows another display's frozen screen. Returns the previous one.
+    pub fn replace_shot(&mut self, shot: Frozen) -> Frozen {
+        self.clear();
+        self.tex = None;
+        self.targets = (pos2(f32::NAN, f32::NAN), vec![]);
+        self.level = 0;
+        std::mem::replace(&mut self.shot, shot)
+    }
+    pub fn selecting(&self) -> bool {
+        self.region.is_none() && self.drag.is_none()
+    }
+    /// The shape, window or display highlighted under `p`.
+    fn target(&mut self, p: Pos2, area: Rect) -> Option<Rect> {
+        if self.targets.0 != p {
+            let scale = self.shot.image.width() as f32 / area.width().max(1.);
+            let shapes = self.shot.edges.around(p, scale);
+            let list = super::shapes::targets(shapes, nearest(&self.shot.windows, p), area);
+            if self.targets.1.first() != list.first() {
+                self.level = 0;
+            }
+            self.targets = (p, list);
+        }
+        let list = &self.targets.1;
+        list.get(self.level.min(list.len().saturating_sub(1)))
+            .copied()
     }
     fn finish_text(&mut self) {
         if let Some(t) = self.typing.take()
@@ -158,14 +217,8 @@ impl Editor {
     fn begin(&mut self, p: Pos2, area: Rect, alt: bool) {
         self.finish_text();
         let Some(r) = self.region else {
-            self.drag = Some(Drag::Region(
-                p,
-                if alt {
-                    None
-                } else {
-                    nearest(&self.shot.windows, p)
-                },
-            ));
+            let target = if alt { None } else { self.target(p, area) };
+            self.drag = Some(Drag::Region(p, target));
             return;
         };
         if self.tool == Tool::Select {
@@ -268,7 +321,7 @@ impl Editor {
                 )
             })
             .id();
-        let (cursor, press, down, release, alt, shift, esc, enter, undo) = ctx.input(|i| {
+        let (cursor, press, down, release, alt, shift, esc, enter, undo, wheel) = ctx.input(|i| {
             (
                 i.pointer.latest_pos(),
                 i.pointer.primary_pressed(),
@@ -279,8 +332,23 @@ impl Editor {
                 i.key_pressed(Key::Escape),
                 i.key_pressed(Key::Enter),
                 i.modifiers.command && i.key_pressed(Key::Z),
+                i.raw_scroll_delta.y,
             )
         });
+        if self.selecting() {
+            // Follow the pointer onto other displays even when it leaves this one.
+            ctx.request_repaint_after(std::time::Duration::from_millis(40));
+            self.scroll += wheel;
+            if self.scroll.abs() >= 24. {
+                let up = self.scroll > 0.;
+                self.scroll = 0.;
+                self.level = if up {
+                    (self.level + 1).min(self.targets.1.len().saturating_sub(1))
+                } else {
+                    self.level.saturating_sub(1)
+                };
+            }
+        }
         if esc {
             if self.typing.take().is_none() {
                 action = Some(Action::Cancel);
@@ -306,7 +374,7 @@ impl Editor {
             self.region.is_none() || matches!(self.drag, Some(Drag::Region(..) | Drag::Resize(..)));
         let mut point = cursor.unwrap_or(area.center()).clamp(area.min, area.max);
         if selecting && !alt {
-            point = snap(&self.shot.windows, point);
+            point = snap(&self.shot, area, point);
         }
         if cursor.is_some() && !hit {
             ctx.set_cursor_icon(
@@ -328,8 +396,8 @@ impl Editor {
         if down || release {
             self.update(point, area, shift, release);
         }
-        let hover = if self.region.is_none() && !alt && cursor.is_some() {
-            nearest(&self.shot.windows, point)
+        let hover = if self.selecting() && !alt && cursor.is_some() {
+            self.target(point, area)
         } else {
             None
         };
@@ -407,9 +475,14 @@ impl Editor {
             );
         }
         if self.region.is_none() && self.drag.is_none() {
-            let bar = Rect::from_center_size(area.center_bottom() - vec2(0., 46.), vec2(596., 40.));
+            let hint = "Glisser pour cadrer    ·    Clic sur une forme ou une fenêtre    ·    Molette pour agrandir    ·    Option pour viser librement    ·    Échap";
+            let text = p.layout_no_wrap(hint.into(), FontId::proportional(13.), C::WHITE);
+            let bar = Rect::from_center_size(
+                area.center_bottom() - vec2(0., 46.),
+                vec2(text.size().x + 40., 40.),
+            );
             panel(&p, bar);
-            p.text(bar.center(),Align2::CENTER_CENTER,"Glisser pour cadrer    ·    Clic sur une fenêtre    ·    Option pour viser librement    ·    Échap",FontId::proportional(13.),C::WHITE);
+            p.galley(bar.center() - text.size() / 2., text, C::WHITE);
         }
         if selecting && cursor.is_some() && !hit {
             // Mark the exact sampled pixel even when edge snapping offsets the pointer.
@@ -791,14 +864,11 @@ mod tests {
         let ctx = Context::default();
         let win = Rect::from_min_max(pos2(100., 100.), pos2(824., 500.));
         let mut edit = Editor::new(
-            Frozen {
-                image: RgbaImage::new(1024, 768),
-                windows: vec![win],
-            },
+            Frozen::new(RgbaImage::new(1024, 768), vec![win]),
             Format::Gif,
         );
         let edge = pos2(97., 154.);
-        assert_eq!(snap(&[win], edge), pos2(100., 154.));
+        assert_eq!(snap_windows(&[win], edge), pos2(100., 154.));
         frame(&ctx, &mut edit, vec![]);
         drag(&ctx, &mut edit, edge, edge);
         assert_eq!(edit.region, Some(win));
@@ -830,13 +900,7 @@ mod tests {
     #[test]
     fn free_region_in_reverse_and_cancel() {
         let ctx = Context::default();
-        let mut edit = Editor::new(
-            Frozen {
-                image: RgbaImage::new(1024, 768),
-                windows: vec![],
-            },
-            Format::Png,
-        );
+        let mut edit = Editor::new(Frozen::new(RgbaImage::new(1024, 768), vec![]), Format::Png);
         frame(&ctx, &mut edit, vec![]);
         let a = pos2(630., 400.);
         let b = pos2(120., 85.);

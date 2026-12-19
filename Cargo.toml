@@ -46,8 +46,8 @@ block2 = "0.6"
 objc2-security = { version = "0.3", default-features = false, features = ["std","SecAccessControl","SecBase","SecItem"] }
 objc2-local-authentication = { version = "0.3", default-features = false, features = ["std","LAContext","block2","objc2-security","LAPublicDefines"] }
 objc2-foundation = "0.3"
-objc2-app-kit = {version = "0.3", default-features=false, features=["std","NSApplication","NSRunningApplication","NSPasteboard","NSWindow","NSView","NSScreen","NSEvent","NSResponder","NSWorkspace","libc"]}
-objc2-core-graphics = { version = "0.3", default-features = false, features = ["std", "CGEvent", "CGEventTypes", "CGRemoteOperation", "libc"] }
+objc2-app-kit = {version = "0.3", default-features=false, features=["std","NSApplication","NSRunningApplication","NSPasteboard","NSWindow","NSView","NSScreen","NSEvent","NSResponder","NSWorkspace","NSColor","NSGraphics","libc"]}
+objc2-core-graphics = { version = "0.3", default-features = false, features = ["std", "CGEvent", "CGEventTypes", "CGRemoteOperation", "CGWindow", "libc"] }
 objc2-service-management = "0.3"
 security-framework = "3"
 getrandom = "0.3"

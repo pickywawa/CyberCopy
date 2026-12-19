@@ -22,6 +22,7 @@ pub fn export(format: Format, bytes: &[u8]) -> Result<tempfile::NamedTempFile> {
 mod editor;
 mod ink;
 mod record;
+mod shapes;
 
 use crate::{
     CyberCopy, Event,
@@ -42,16 +43,21 @@ pub enum Session {
     #[default]
     Idle,
     Loading(u64),
-    Edit(Display, Box<Editor>),
+    Edit(Display, Box<Editor>, Others),
     Recording {
         start: Instant,
         stop: Sender<bool>,
     },
     Finishing,
 }
+/// The other displays, frozen at the same moment and darkened meanwhile.
+pub struct Others {
+    shots: Vec<(Display, Frozen)>,
+    _dim: native::Dim,
+}
 pub enum Message {
     Begin,
-    Ready(u64, Display, Result<Frozen>),
+    Ready(u64, Display, Result<Frozen>, Vec<(Display, Frozen)>),
     Produced(Result<Option<Clip>>),
     Published(Option<String>),
 }
@@ -80,20 +86,19 @@ fn freeze(display: Display, demo: bool) -> Result<Frozen> {
             h,
             image::imageops::FilterType::Triangle,
         );
-        return Ok(Frozen {
-            image: img.into_rgba8(),
-            windows: vec![area.shrink2(area.size() * 0.2)],
-        });
+        return Ok(Frozen::new(
+            img.into_rgba8(),
+            vec![area.shrink2(area.size() * 0.2)],
+        ));
     }
     let frames = Frames::start(display, display.bounds(), display.pixels(), 10, false)?;
     let image = frames
         .rx
         .recv_timeout(Duration::from_secs(5))
         .context("Aucune image reçue. Vérifie l’accès à l’écran.")?;
-    Ok(Frozen {
-        image,
-        windows: frames.windows.clone(),
-    })
+    let windows = frames.windows.clone();
+    drop(frames);
+    Ok(Frozen::new(image, windows))
 }
 
 fn still(display: Display, edit: Editor) -> Result<Option<Clip>> {
@@ -200,6 +205,7 @@ impl CyberCopy {
             return Ok(());
         }
         let window = &self.renderer.as_ref().unwrap().window;
+        let displays = Display::all(window);
         let display = Display::current(window)?;
         self.screen_origin = self.visible.then(|| crate::platform::top_left(window));
         self.hide();
@@ -208,8 +214,25 @@ impl CyberCopy {
         self.screen = Session::Loading(token);
         let proxy = self.proxy.clone();
         std::thread::spawn(move || {
-            let shot = objc2::rc::autoreleasepool(|_| freeze(display, demo));
-            let _ = proxy.send_event(Event::Screen(Message::Ready(token, display, shot)));
+            // Freeze every display at once: the pointer may move to another one.
+            let (shot, others) = std::thread::scope(|scope| {
+                let others: Vec<_> = displays
+                    .into_iter()
+                    .filter(|d| *d != display && !demo)
+                    .map(|d| {
+                        scope.spawn(move || {
+                            objc2::rc::autoreleasepool(|_| freeze(d, false)).map(|f| (d, f))
+                        })
+                    })
+                    .collect();
+                let shot = objc2::rc::autoreleasepool(|_| freeze(display, demo));
+                let others = others
+                    .into_iter()
+                    .filter_map(|h| h.join().ok()?.ok())
+                    .collect::<Vec<_>>();
+                (shot, others)
+            });
+            let _ = proxy.send_event(Event::Screen(Message::Ready(token, display, shot, others)));
         });
         Ok(())
     }
@@ -227,10 +250,15 @@ impl CyberCopy {
                     self.begin_screen()?;
                 }
             }
-            Message::Ready(token, display, shot) if matches!(self.screen, Session::Loading(id) if token==id) =>
+            Message::Ready(token, display, shot, shots) if matches!(self.screen, Session::Loading(id) if token==id) =>
             {
                 let editor = Editor::new(shot?, self.settings.screen_mode);
-                self.screen = Session::Edit(display, Box::new(editor));
+                let all: Vec<_> = shots.iter().map(|(d, _)| *d).chain([display]).collect();
+                let others = Others {
+                    shots,
+                    _dim: native::dim(&all, display),
+                };
+                self.screen = Session::Edit(display, Box::new(editor), others);
                 self.visible = true;
                 self.focused = false;
                 display.present(&self.renderer.as_ref().unwrap().window, false);
@@ -297,7 +325,21 @@ impl CyberCopy {
                     self.stop_screen(keep);
                 }
             }
-            Session::Edit(_, edit) => {
+            Session::Edit(display, edit, others) => {
+                // Move the overlay to the display under the pointer while framing.
+                if edit.selecting() {
+                    let list: Vec<_> = others.shots.iter().map(|(d, _)| *d).collect();
+                    if let Some(i) = Display::under_pointer(&list) {
+                        let (next, shot) = others.shots.remove(i);
+                        let previous = edit.replace_shot(shot);
+                        others.shots.push((*display, previous));
+                        *display = next;
+                        let all: Vec<_> = list.iter().copied().chain([next]).collect();
+                        others._dim = native::dim(&all, next);
+                        next.present(&r.window, false);
+                        r.resize();
+                    }
+                }
                 let mut action = None;
                 r.draw(|ctx| action = edit.draw(ctx).or(action));
                 if edit.mode != self.settings.screen_mode {
@@ -314,7 +356,7 @@ impl CyberCopy {
         }
     }
     fn submit_screen(&mut self) {
-        let Session::Edit(display, mut edit) =
+        let Session::Edit(display, mut edit, _) =
             std::mem::replace(&mut self.screen, Session::Finishing)
         else {
             return;

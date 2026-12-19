@@ -24,35 +24,56 @@ use winit::{
     window::Window,
 };
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug)]
 pub struct Display {
     id: u32,
+    /// AppKit frame: bottom-left origin, in points.
     frame: NSRect,
+    /// Top-left corner in global Core Graphics coordinates.
+    top_left: (f64, f64),
     scale: f32,
 }
+impl PartialEq for Display {
+    fn eq(&self, other: &Self) -> bool {
+        self.id == other.id
+    }
+}
 impl Display {
-    pub fn current(window: &Window) -> Result<Self> {
-        let mouse = NSEvent::mouseLocation();
+    /// Every connected display.
+    pub fn all(window: &Window) -> Vec<Self> {
         let screens = NSScreen::screens(MainThreadMarker::new().unwrap());
-        for monitor in window.available_monitors() {
-            let Some(screen) = screens
-                .iter()
-                .find(|s| Some(Retained::as_ptr(s).cast_mut().cast()) == monitor.ns_screen())
-            else {
-                continue;
-            };
-            let f = screen.frame();
-            if (f.origin.x..f.origin.x + f.size.width).contains(&mouse.x)
-                && (f.origin.y..f.origin.y + f.size.height).contains(&mouse.y)
-            {
-                return Ok(Self {
+        // Core Graphics measures from the top of the primary display.
+        let main_height = screens.iter().next().map_or(0., |s| s.frame().size.height);
+        window
+            .available_monitors()
+            .filter_map(|monitor| {
+                let screen = screens
+                    .iter()
+                    .find(|s| Some(Retained::as_ptr(s).cast_mut().cast()) == monitor.ns_screen())?;
+                let f = screen.frame();
+                Some(Self {
                     id: monitor.native_id(),
                     frame: f,
+                    top_left: (f.origin.x, main_height - f.origin.y - f.size.height),
                     scale: screen.backingScaleFactor() as f32,
-                });
-            }
-        }
-        Err(anyhow!("Écran du pointeur introuvable."))
+                })
+            })
+            .collect()
+    }
+    /// Index of the display under the pointer.
+    pub fn under_pointer(displays: &[Self]) -> Option<usize> {
+        let mouse = NSEvent::mouseLocation();
+        displays.iter().position(|d| {
+            let f = d.frame;
+            (f.origin.x..f.origin.x + f.size.width).contains(&mouse.x)
+                && (f.origin.y..f.origin.y + f.size.height).contains(&mouse.y)
+        })
+    }
+    pub fn current(window: &Window) -> Result<Self> {
+        let all = Self::all(window);
+        Self::under_pointer(&all)
+            .map(|i| all[i])
+            .ok_or_else(|| anyhow!("Écran du pointeur introuvable."))
     }
     pub fn bounds(self) -> Rect {
         Rect::from_min_size(
@@ -90,6 +111,96 @@ impl Display {
         window.request_redraw();
     }
 }
+/// Windows of other applications on `screen`, front to back, in display
+/// points. Core Graphics keeps the stacking order, unlike ScreenCaptureKit.
+pub fn windows(screen: Display) -> Vec<Rect> {
+    use objc2::runtime::AnyObject;
+    use objc2_core_graphics::{CGWindowListCopyWindowInfo, CGWindowListOption};
+    use objc2_foundation::{NSDictionary, NSNumber, NSString};
+    let Some(list) = CGWindowListCopyWindowInfo(
+        CGWindowListOption::OptionOnScreenOnly | CGWindowListOption::ExcludeDesktopElements,
+        0,
+    ) else {
+        return vec![];
+    };
+    // A CFArray of CFDictionary is toll-free bridged to NSArray<NSDictionary>.
+    let list: &NSArray<NSDictionary<NSString, AnyObject>> =
+        unsafe { &*(objc2_core_foundation::CFRetained::as_ptr(&list).as_ptr() as *const _) };
+    let number = |d: &NSDictionary<NSString, AnyObject>, key: &str| {
+        d.objectForKey(&NSString::from_str(key))
+            .and_then(|o| o.downcast::<NSNumber>().ok())
+            .map(|n| n.doubleValue())
+    };
+    let pid = f64::from(std::process::id());
+    let bounds = screen.bounds();
+    list.iter()
+        .filter(|w| {
+            // Layer 0 holds app windows; a few low layers hold floating panels.
+            number(w, "kCGWindowLayer").is_some_and(|l| (0. ..=8.).contains(&l))
+                && number(w, "kCGWindowOwnerPID") != Some(pid)
+                && number(w, "kCGWindowAlpha").is_none_or(|a| a > 0.05)
+        })
+        .filter_map(|w| {
+            let b = w
+                .objectForKey(&NSString::from_str("kCGWindowBounds"))?
+                .downcast::<NSDictionary>()
+                .ok()?;
+            let b: &NSDictionary<NSString, AnyObject> = unsafe { b.cast_unchecked() };
+            let r = Rect::from_min_size(
+                pos2(
+                    (number(b, "X")? - screen.top_left.0) as f32,
+                    (number(b, "Y")? - screen.top_left.1) as f32,
+                ),
+                vec2(number(b, "Width")? as f32, number(b, "Height")? as f32),
+            );
+            Some(r.intersect(bounds))
+        })
+        .filter(|r| r.width() > 25. && r.height() > 25.)
+        .collect()
+}
+
+/// Darkens the displays other than the one being framed. Clicks there are
+/// absorbed, so other apps cannot take the focus while framing.
+pub struct Dim(Vec<Retained<NSWindow>>);
+impl Drop for Dim {
+    fn drop(&mut self) {
+        for w in &self.0 {
+            w.orderOut(None);
+        }
+    }
+}
+pub fn dim(displays: &[Display], active: Display) -> Dim {
+    use objc2_app_kit::{NSBackingStoreType, NSColor, NSWindowStyleMask};
+    let mtm = MainThreadMarker::new().unwrap();
+    let veil = NSColor::colorWithSRGBRed_green_blue_alpha(0.05, 0.055, 0.094, 0.58);
+    Dim(displays
+        .iter()
+        .filter(|d| **d != active)
+        .map(|d| {
+            // A borderless window never becomes key, so the overlay keeps the focus.
+            let w = unsafe {
+                NSWindow::initWithContentRect_styleMask_backing_defer(
+                    mtm.alloc::<NSWindow>(),
+                    d.frame,
+                    NSWindowStyleMask::Borderless,
+                    NSBackingStoreType::Buffered,
+                    false,
+                )
+            };
+            unsafe { w.setReleasedWhenClosed(false) };
+            w.setOpaque(false);
+            w.setBackgroundColor(Some(&veil));
+            w.setHasShadow(false);
+            w.setLevel(100);
+            w.setCollectionBehavior(
+                Behavior::MoveToActiveSpace | Behavior::FullScreenAuxiliary | Behavior::Transient,
+            );
+            w.orderFrontRegardless();
+            w
+        })
+        .collect())
+}
+
 fn panel(window: &Window) -> Retained<NSWindow> {
     let RawWindowHandle::AppKit(raw) = window.window_handle().unwrap().as_raw() else {
         unreachable!()
@@ -172,34 +283,13 @@ impl Frames {
                 .iter()
                 .find(|d| d.displayID() == screen.id)
                 .context("Écran déconnecté")?;
-            let origin = display.frame().origin;
             let pid = std::process::id() as i32;
             let own: Vec<_> = all
                 .applications()
                 .iter()
                 .filter(|a| a.processID() == pid)
                 .collect();
-            let windows = all
-                .windows()
-                .iter()
-                .filter(|w| {
-                    w.isOnScreen()
-                        && w.windowLayer() == 0
-                        && w.owningApplication().is_none_or(|a| a.processID() != pid)
-                })
-                .map(|w| {
-                    let f = w.frame();
-                    Rect::from_min_size(
-                        pos2(
-                            (f.origin.x - origin.x) as f32,
-                            (f.origin.y - origin.y) as f32,
-                        ),
-                        vec2(f.size.width as f32, f.size.height as f32),
-                    )
-                    .intersect(screen.bounds())
-                })
-                .filter(|r| r.width() > 25. && r.height() > 25.)
-                .collect();
+            let windows = windows(screen);
             let filter = if own.is_empty() {
                 let ours: Vec<_> = all
                     .windows()
@@ -392,6 +482,7 @@ pub fn test_display() -> Display {
     Display {
         id: 0,
         frame: NSRect::new(NSPoint::new(-1024., -110.), NSSize::new(1024., 768.)),
+        top_left: (-1024., 0.),
         scale: 2.,
     }
 }
