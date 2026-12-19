@@ -1,0 +1,10 @@
+/target/
+/dist/
+.DS_Store
+*.p8
+*.p12
+*.key
+*.pem
+*.pass
+.env*
+*.keychain-db

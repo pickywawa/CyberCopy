@@ -1,0 +1,285 @@
+use crate::{
+    Event,
+    history::{Clip, History, Settings, png},
+    platform::{self, Board},
+};
+use anyhow::Result;
+use std::{
+    path::PathBuf,
+    sync::mpsc::{self, Receiver, RecvTimeoutError, Sender},
+    thread,
+    time::{Duration, Instant},
+};
+use winit::event_loop::EventLoopProxy;
+
+pub enum Command {
+    #[cfg(target_os = "macos")]
+    Captured(Clip),
+    Configure(Settings),
+    Authorized(u64, crate::auth::Grant),
+    Restore(i64),
+    Preview(i64),
+    Pin(i64),
+    Remove(Option<i64>),
+    Stop,
+}
+
+pub fn start(
+    path: Option<PathBuf>,
+    s: Settings,
+    proxy: EventLoopProxy<Event>,
+) -> (Sender<Command>, thread::JoinHandle<()>) {
+    let (tx, rx) = mpsc::channel();
+    let task = thread::spawn(move || {
+        if run(path, s, &rx, &proxy).is_err() {
+            let _ = proxy.send_event(Event::Warning(
+                "Historique indisponible. Relance CyberCopy.".into(),
+            ));
+        }
+    });
+    (tx, task)
+}
+
+fn run(
+    path: Option<PathBuf>,
+    mut s: Settings,
+    rx: &Receiver<Command>,
+    proxy: &EventLoopProxy<Event>,
+) -> Result<()> {
+    let send = |e| {
+        let _ = proxy.send_event(e);
+    };
+    let mut board = Board::new(path.is_none())?;
+    let mut db = if let Some(dir) = path {
+        platform::open_history(&dir).unwrap_or_else(|_| {
+            send(Event::MemoryOnly);
+            send(Event::Warning(
+                "Base ou Trousseau inaccessible. Historique en mémoire uniquement.".into(),
+            ));
+            History::memory().expect("SQLite en mémoire")
+        })
+    } else {
+        let mut h = History::memory()?;
+        demo(&mut h)?;
+        h
+    };
+    db.prune(&s)?;
+    db.protect_existing(&s)?;
+    let mut entries = db.list()?;
+    send(Event::Rows(entries.clone()));
+    let mut cleanup = Instant::now();
+    loop {
+        let wait = if s.recording() {
+            Duration::from_millis(if cfg!(target_os = "macos") { 180 } else { 650 })
+        } else {
+            Duration::from_secs(60)
+        };
+        let cmd = rx.recv_timeout(wait);
+        let mut changed = false;
+        match cmd {
+            Ok(Command::Stop) | Err(RecvTimeoutError::Disconnected) => break,
+            Ok(Command::Configure(new)) => {
+                if s.recording() != new.recording() {
+                    board.skip();
+                }
+                if new.recognize_secrets && !s.recognize_secrets {
+                    db.protect_existing(&new)?;
+                    entries.clear();
+                    changed = true;
+                }
+                s = new;
+                changed |= db.prune(&s)? > 0;
+            }
+            Ok(Command::Authorized(serial, grant)) => {
+                let text = if s.show_masked {
+                    db.unlock(&grant).ok()
+                } else {
+                    None
+                };
+                match grant.purpose() {
+                    crate::auth::Purpose::View => send(Event::Revealed(serial, grant.id(), text)),
+                    crate::auth::Purpose::Paste => send(Event::Restored(
+                        text.and_then(|t| board.restore_secret(&t).ok()),
+                    )),
+                }
+            }
+            Ok(Command::Pin(id)) => {
+                db.pin(id)?;
+                changed = true;
+            }
+            Ok(Command::Remove(id)) => {
+                db.remove(id)?;
+                changed = true;
+            }
+            #[cfg(target_os = "macos")]
+            Ok(Command::Captured(clip)) => {
+                let warning = if board.publish(&clip).is_err() {
+                    Some("Impossible d’écrire dans le presse-papiers.".to_string())
+                } else if s.paused
+                    || (if matches!(clip, Clip::Text(_)) {
+                        !s.texts
+                    } else {
+                        !s.images
+                    })
+                {
+                    Some("Capture copiée. L’enregistrement de ce format est suspendu.".into())
+                } else {
+                    let capture = crate::privacy::Capture {
+                        clip,
+                        marked: false,
+                        source: crate::privacy::Source {
+                            app: "CyberCopy".into(),
+                            bundle: "app.cybercopy.desktop".into(),
+                            ..Default::default()
+                        },
+                    };
+                    if capture.source.excluded(&s) {
+                        Some(
+                            "Capture copiée. CyberCopy figure dans les applications exclues."
+                                .into(),
+                        )
+                    } else if db.capture(capture, &s).is_err() {
+                        Some("Capture copiée, mais l’historique est indisponible.".into())
+                    } else {
+                        entries = db.refresh(&entries)?;
+                        send(Event::Rows(entries.clone()));
+                        None
+                    }
+                };
+                send(Event::Screen(crate::screen::Message::Published(warning)));
+            }
+            Ok(Command::Preview(id)) => {
+                let clip = db.get(id);
+                #[cfg(target_os = "macos")]
+                if let Ok(Clip::Motion { format, bytes, .. }) = clip {
+                    let proxy = proxy.clone();
+                    std::thread::spawn(move || {
+                        let play = || -> Result<()> {
+                            let file = crate::screen::export(format, &bytes)?;
+                            drop(bytes);
+                            let status = std::process::Command::new("/usr/bin/qlmanage")
+                                .arg("-p")
+                                .arg(file.path())
+                                .stdout(std::process::Stdio::null())
+                                .stderr(std::process::Stdio::null())
+                                .status()?;
+                            anyhow::ensure!(status.success(), "Lecteur indisponible");
+                            Ok(())
+                        };
+                        if play().is_err() {
+                            let _ = proxy.send_event(Event::Warning(
+                                "Lecture impossible avec Coup d’œil.".into(),
+                            ));
+                        }
+                    });
+                    continue;
+                }
+                let image = clip.and_then(preview_image).ok();
+                send(Event::Preview(id, image));
+            }
+            Ok(Command::Restore(id)) => {
+                let result = db.get(id).and_then(|clip| board.restore(clip));
+                send(Event::Restored(result.ok()));
+            }
+            Err(RecvTimeoutError::Timeout) if s.recording() => match board.poll(&s) {
+                Ok(Some(clip)) => match db.capture(clip, &s) {
+                    Ok(()) => changed = true,
+                    Err(_) => send(Event::Warning(
+                        "Copie ignorée. Vérifie le format, la taille et l’espace libre.".into(),
+                    )),
+                },
+                Ok(None) => {}
+                Err(e) => send(Event::Warning(e.to_string())),
+            },
+            _ => {}
+        }
+        if cleanup.elapsed() >= Duration::from_secs(60) {
+            #[cfg(target_os = "macos")]
+            board.expire_export();
+            changed |= db.prune(&s)? > 0;
+            cleanup = Instant::now();
+        }
+        if changed {
+            entries = db.refresh(&entries)?;
+            send(Event::Rows(entries.clone()));
+        }
+    }
+    Ok(())
+}
+
+// Decode off the UI thread. Bound the texture independently of the stored original.
+pub fn preview_image(clip: Clip) -> Result<egui::ColorImage> {
+    let Clip::Image(bytes) = clip else {
+        anyhow::bail!("Image attendue")
+    };
+    let img = crate::history::decode(&bytes)?;
+    let pixels = if img.width().max(img.height()) > 2048 {
+        img.thumbnail(2048, 2048).into_rgba8()
+    } else {
+        img.into_rgba8()
+    };
+    Ok(egui::ColorImage::from_rgba_unmultiplied(
+        [pixels.width() as usize, pixels.height() as usize],
+        pixels.as_raw(),
+    ))
+}
+
+fn demo(h: &mut History) -> Result<()> {
+    let s = Settings::default();
+    for (clip, app, site) in [
+        (Clip::Text("cargo build --release".into()), "Terminal", None),
+        (
+            Clip::Text("https://www.rust-lang.org/".into()),
+            "Safari",
+            None,
+        ),
+        (
+            Clip::Text("Réunion à 14 h 30 • Salle Atlas".into()),
+            "Notes",
+            None,
+        ),
+        (
+            Clip::Text("storePassword = exemple".into()),
+            "Éditeur",
+            None,
+        ),
+        (demo_image()?, "Chrome", Some("design.example")),
+        (
+            Clip::Text("Palette du projet · #6554E8".into()),
+            "Figma",
+            None,
+        ),
+    ] {
+        h.capture(
+            crate::privacy::Capture {
+                clip,
+                source: crate::privacy::Source {
+                    app: app.into(),
+                    site: site.map(String::from),
+                    estimated: true,
+                    ..Default::default()
+                },
+                marked: false,
+            },
+            &s,
+        )?;
+    }
+    h.pin(h.list()?[0].id)?;
+    Ok(())
+}
+
+pub fn demo_image() -> Result<Clip> {
+    let img = image::RgbaImage::from_fn(640, 420, |x, y| {
+        let color = if y as f32 > 300. + (x as f32 / 72.).sin() * 65. {
+            [15, 55, 80, 255]
+        } else if y as f32 > 255. + (x as f32 / 90.).cos() * 75. {
+            [45, 114, 135, 255]
+        } else if (x as i32 - 400).pow(2) + (y as i32 - 115).pow(2) < 60 * 60 {
+            [255, 226, 167, 255]
+        } else {
+            [246, 146 + (y / 4) as u8, 136, 255]
+        };
+        image::Rgba(color)
+    });
+    Ok(Clip::Image(png(&img.into())?))
+}

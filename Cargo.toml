@@ -1,0 +1,61 @@
+[package]
+name = "cybercopy"
+version = "0.3.0"
+edition = "2024"
+rust-version = "1.92"
+description = "Historique local du presse-papiers"
+
+[dependencies]
+anyhow = "1"
+dirs = "6"
+egui = "0.33.3"
+egui-phosphor = "0.11"
+egui_glow = { version = "0.33.3", features = ["winit", "clipboard", "x11", "wayland"] }
+glutin = "0.32"
+glutin-winit = "0.5"
+winit = "0.30"
+tray-icon = { version = "0.28", default-features = false, features = ["ksni"] }
+global-hotkey = "0.7"
+image = { version = "0.25", default-features = false, features = ["png","tiff","jpeg"] }
+unicode-normalization = "0.1"
+serde = {version = "1", features=["derive"]}
+serde_json = "1"
+sha2 = "0.10"
+regex = "1"
+url = "2"
+zeroize = "1"
+rusqlite = "0.37"
+
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2 = "0.6"
+objc2-vision = {version="0.3",default-features=false,features=["std","VNRequest","VNObservation","VNRecognizeTextRequest","VNRequestHandler","VNRequestRevisionProviding","objc2-core-foundation"]}
+objc2-screen-capture-kit = {version="0.3",default-features=false,features=["std","SCShareableContent","SCStream","block2","dispatch2","libc","objc2-core-graphics","objc2-core-foundation","objc2-core-media"]}
+objc2-core-media = {version="0.3",default-features=false,features=["std","CMTime","CMSampleBuffer","objc2-core-video","objc2"]}
+objc2-core-video = {version="0.3",default-features=false,features=["std","CVBase","CVBuffer","CVImageBuffer","CVPixelBuffer","CVReturn","objc2"]}
+objc2-av-foundation = {version="0.3",default-features=false,features=["std","AVAssetWriter","AVAssetWriterInput","AVMediaFormat","AVVideoSettings","objc2-core-video","objc2-core-media","block2"]}
+dispatch2 = "0.3"
+tiny-skia = { version = "0.12", default-features = false, features = ["std","simd"] }
+gif = {version="0.14", default-features=false, features=["std"]}
+tempfile = "3"
+ab_glyph = "0.2"
+epaint_default_fonts = "0.33.3"
+
+objc2-core-foundation = { version = "0.3", default-features = false, features = ["std"] }
+block2 = "0.6"
+objc2-security = { version = "0.3", default-features = false, features = ["std","SecAccessControl","SecBase","SecItem"] }
+objc2-local-authentication = { version = "0.3", default-features = false, features = ["std","LAContext","block2","objc2-security","LAPublicDefines"] }
+objc2-foundation = "0.3"
+objc2-app-kit = {version = "0.3", default-features=false, features=["std","NSApplication","NSRunningApplication","NSPasteboard","NSWindow","NSView","NSScreen","NSEvent","NSResponder","NSWorkspace","libc"]}
+objc2-core-graphics = { version = "0.3", default-features = false, features = ["std", "CGEvent", "CGEventTypes", "CGRemoteOperation", "libc"] }
+objc2-service-management = "0.3"
+security-framework = "3"
+getrandom = "0.3"
+rusqlite = {version = "0.37", features=["bundled-sqlcipher"]}
+
+[target.'cfg(not(target_os = "macos"))'.dependencies]
+arboard = "3"
+rusqlite = {version="0.37", features=["bundled"]}
+
+[profile.release]
+strip = true
+lto = true

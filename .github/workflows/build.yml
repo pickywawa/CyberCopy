@@ -1,0 +1,26 @@
+name: Build macOS
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  macos:
+    runs-on: macos-15
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup update stable && rustup default stable
+      - run: rustup target add aarch64-apple-darwin x86_64-apple-darwin
+      - run: cargo fmt --check
+      - run: cargo clippy --locked --release --all-targets -- -D warnings
+      - run: cargo test --locked --release
+      - run: UNIVERSAL=1 ./scripts/package-macos.sh
+      - run: ditto -c -k --keepParent dist/CyberCopy.app CyberCopy-dev.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: CyberCopy-macOS-universal-dev
+          path: CyberCopy-dev.zip
