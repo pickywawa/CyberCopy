@@ -87,9 +87,23 @@ jobs:
       - uses: taiki-e/install-action@v2
         with:
           tool: cargo-packager
-      - run: cargo packager --release --formats deb,appimage
+      - run: cargo packager --release --formats deb
+      - name: AppImage
         env:
           APPIMAGE_EXTRACT_AND_RUN: "1"
+        run: |
+          # cargo-packager writes AppRun with mode 0744, which appimagetool now rejects:
+          # make it executable for everyone and build the image again from the same AppDir.
+          if ! cargo packager --release --formats appimage; then
+            dir=dist/packages/.cargo-packager/appimage/cybercopy.AppDir
+            test -d "$dir"
+            chmod 755 "$dir/AppRun"
+            version=$(cargo metadata --no-deps --format-version 1 | jq -r '.packages[0].version')
+            curl -fsSLo appimagetool https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage
+            chmod +x appimagetool
+            ARCH=x86_64 ./appimagetool "$dir" "dist/packages/cybercopy_${version}_x86_64.AppImage"
+          fi
+          ls -l dist/packages/*.AppImage
       - uses: actions/upload-artifact@v4
         with:
           name: CyberCopy-Linux
